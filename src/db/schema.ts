@@ -63,7 +63,7 @@ export type Move = {
 export type StoredRepertoire = Repertoire & {
   updatedAt: number
   dirty: boolean
-  /** Premier jour où une file FSRS a été utilisée (YYYY-MM-DD). */
+  /** Jour de la première révision FSRS (YYYY-MM-DD) : le quota de positions neuves grandit à partir de là. */
   fsrsFirstDayKey?: string
 }
 

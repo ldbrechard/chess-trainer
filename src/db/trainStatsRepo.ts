@@ -101,15 +101,19 @@ export type TrainAggregateStats = {
   avgSuccessRatePerRun: number | null
 }
 
+/** Share of the positions known on the first attempt. Older runs stored `passed` = total, so only `failed` is reliable. */
+export function firstTryRate(run: Pick<TrainRunRecord, 'totalPositions' | 'failed'>): number | null {
+  if (run.totalPositions <= 0) return null
+  return Math.max(0, run.totalPositions - run.failed) / run.totalPositions
+}
+
 export async function computeAggregateStats(filter: { repertoireId: string | 'all' }): Promise<TrainAggregateStats> {
   const runs = await listTrainRuns({ repertoireId: filter.repertoireId })
   if (runs.length === 0) {
     return { totalRuns: 0, totalMovesPlayed: 0, avgSuccessRatePerRun: null }
   }
   const totalMovesPlayed = runs.reduce((s, r) => s + r.movesPlayed, 0)
-  const rates = runs
-    .map((r) => (r.totalPositions > 0 ? r.passed / r.totalPositions : null))
-    .filter((x): x is number => x != null)
+  const rates = runs.map(firstTryRate).filter((x): x is number => x != null)
   const avgSuccessRatePerRun = rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null
   return { totalRuns: runs.length, totalMovesPlayed, avgSuccessRatePerRun }
 }

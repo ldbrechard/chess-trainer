@@ -11,6 +11,7 @@ import {
   formatDurationMs,
   lineToPgnMoves,
   pvUciToSanLine,
+  sanToMoveKeys,
 } from './buildHelpers'
 
 function move(partial: Partial<Move> & Pick<Move, 'id' | 'notation' | 'fen'>): Move {
@@ -111,5 +112,17 @@ describe('formatting helpers', () => {
     // PV from the starting position, applied after 1.e4 → first ply already played / illegal.
     expect(() => pvUciToSanLine(afterE4, ['e2e4', 'e7e5', 'g1f3'])).not.toThrow()
     expect(pvUciToSanLine(afterE4, ['e2e4', 'e7e5', 'g1f3'])).toBe('e2e4 e7e5 g1f3')
+  })
+})
+
+describe('sanToMoveKeys', () => {
+  it('gives the squares of a move, promotions and castling included', () => {
+    expect(sanToMoveKeys(new Chess().fen(), 'Nf3')).toEqual({ from: 'g1', to: 'f3' })
+    expect(sanToMoveKeys('8/1P5k/8/8/8/8/8/K7 w - - 0 1', 'b8=N')).toEqual({ from: 'b7', to: 'b8' })
+    expect(sanToMoveKeys('4k3/8/8/8/8/8/8/4K2R w K - 0 1', 'O-O')).toEqual({ from: 'e1', to: 'g1' })
+  })
+
+  it('returns null when the move cannot be played', () => {
+    expect(sanToMoveKeys(new Chess().fen(), 'Nf6')).toBeNull()
   })
 })

@@ -42,7 +42,7 @@ import {
   updateRepertoireMetadata,
   updateRepertoireNotificationSettings,
 } from '../../db/repertoireRepo'
-import { buildFsrsTrainQueue, encodeParentKey, recordPositionFsrsReview } from '../../db/fsrsRepo'
+import { buildFsrsTrainQueue, recordPositionFsrsReview, summarizeMastery } from '../../db/fsrsRepo'
 import { db } from '../../db/schema'
 import { dayKeyFromTimestamp, insertTrainRun, touchTrainActivityDay } from '../../db/trainStatsRepo'
 import { exportRepertoireToPgn } from '../../lib/pgnImportExport'
@@ -79,6 +79,7 @@ import {
   lineToPgnMoves,
   pvUciToSanLine,
   rejectBoardMove,
+  sanToMoveKeys,
   sideToTurn,
   sleep,
 } from './buildHelpers'
@@ -92,6 +93,21 @@ import type {
   Toast,
   TrainRunKind,
 } from './buildTypes'
+import {
+  completePosition,
+  createTrainSession,
+  followsLines,
+  helpPosition,
+  keepExistingPositions,
+  nextLinePosition,
+  nextQueuedPosition,
+  openMoveIds,
+  remainingCount,
+  summarizeTrainSession,
+  type TrainPosition,
+  type TrainRating,
+  type TrainSession,
+} from './trainSession'
 import {
   persistLastOpenedRepertoireId,
   persistPlaybackSettings,
@@ -169,7 +185,6 @@ export function BuildMode() {
   const [pendingArrowTo, setPendingArrowTo] = useState<Key | null>(null)
   const arrowDragFromRef = useRef<Key | null>(null)
   const [openingExplorerCollapsed, setOpeningExplorerCollapsed] = useState(false)
-  const exploredByParentRef = useRef<Map<string | null, Set<string>>>(new Map())
   /** True while a user drag is being applied — avoids setBusy() + await flushing a Board update with stale FEN. */
   const boardInteractionInFlightRef = useRef(false)
   const [engineBuildOn, setEngineBuildOn] = useState(false)
@@ -188,14 +203,7 @@ export function BuildMode() {
   const [trainRunActive, setTrainRunActive] = useState(false)
   const [trainRunSuspended, setTrainRunSuspended] = useState(false)
   const suspendedResumeNodeIdRef = useRef<string | null>(null)
-  const [trainRunKind, setTrainRunKind] = useState<TrainRunKind>('full')
-  const [trainScopeRootId, setTrainScopeRootId] = useState<string | null>(null)
-  const passedPositionsRef = useRef<Set<string | null>>(new Set())
-  const failedPositionsRef = useRef<Set<string | null>>(new Set())
-  const [trainRunPositions, setTrainRunPositions] = useState<Array<string | null> | null>(null)
-  const [trainRunIndex, setTrainRunIndex] = useState(0)
-  const [trainPassed, setTrainPassed] = useState(0)
-  const [trainFailed, setTrainFailed] = useState(0)
+  const [trainSession, setTrainSession] = useState<TrainSession | null>(null)
   const [trainCombo, setTrainCombo] = useState(0)
   const [trainMissPulse, setTrainMissPulse] = useState(false)
   const [hintStep, setHintStep] = useState<0 | 1 | 2>(0)
@@ -224,8 +232,6 @@ export function BuildMode() {
   const usefulTagExistenceCacheRef = useRef<Map<string, boolean>>(new Map())
 
   const trainMovesPlayedRef = useRef(0)
-  const trainSessionNonceRef = useRef(0)
-  const trainStatsInsertedForSessionRef = useRef<number | null>(null)
 
   const currentFen = useMemo(() => {
     if (path.length === 0) return new Chess().fen()
@@ -279,9 +285,11 @@ export function BuildMode() {
     return trainPositions.filter(isInSubtree)
   }, [currentNodeId, movesById, trainPositions])
 
-  const effectiveTrainPositions = trainRunPositions ?? trainPositions
-  const trainTotal = effectiveTrainPositions.length
-  const trainRemaining = Math.max(0, trainTotal - trainPassed)
+  const trainSummary = trainSession ? summarizeTrainSession(trainSession) : null
+  const trainTotal = trainSummary?.total ?? 0
+  const trainPassed = trainSummary?.passed ?? 0
+  const trainFailed = trainSummary?.failed ?? 0
+  const trainRemaining = trainSession ? remainingCount(trainSession) : 0
   const expectedTrainRepliesList = useMemo((): Move[] => {
     if (mode !== 'train' || !isUsersTurn) return []
     return expectedTrainReplies(children, trainMainLineOnly)
@@ -293,25 +301,34 @@ export function BuildMode() {
     return expectedTrainRepliesList.filter((m) => !found.has(m.id)).length
   }, [expectedTrainRepliesList, trainFoundAnswerIds])
 
-  const hintMoveKeys = useMemo(() => {
+  /** Next answer to find here: what the hint points to, and what is shown after a mistake. */
+  const trainTarget = useMemo(() => {
     if (mode !== 'train') return null
     if (!isUsersTurn) return null
     const found = new Set(trainFoundAnswerIds)
-    const target = expectedTrainRepliesList.find((m) => !found.has(m.id))
-    if (!target) return null
-
-    const c = new Chess()
-    try {
-      c.load(currentFen)
-      const move = c.move(target.notation)
-      if (!move) return null
-      return { from: move.from as Key, to: move.to as Key }
-    } catch {
-      return null
-    }
+    const move = expectedTrainRepliesList.find((m) => !found.has(m.id))
+    if (!move) return null
+    const keys = sanToMoveKeys(currentFen, move.notation)
+    return keys ? { move, ...keys } : null
   }, [currentFen, expectedTrainRepliesList, isUsersTurn, mode, trainFoundAnswerIds])
+  const trainCorrection =
+    trainTarget &&
+    !replayingSequence &&
+    trainSession?.helped?.answerShown &&
+    trainSession.helped.position === currentNodeId
+      ? trainTarget
+      : null
+  const correctionFrom = trainCorrection?.from
+  const correctionTo = trainCorrection?.to
+  const trainAutoShapes = useMemo((): DrawShape[] => {
+    if (!correctionFrom || !correctionTo) return trainGreyAutoShapes
+    return [
+      ...trainGreyAutoShapes,
+      { orig: correctionFrom, dest: correctionTo, brush: 'green' as DrawShape['brush'] },
+    ]
+  }, [correctionFrom, correctionTo, trainGreyAutoShapes])
   const hintSelectedSquare =
-    hintStep === 1 ? hintMoveKeys?.from ?? null : hintStep === 2 ? hintMoveKeys?.to ?? null : null
+    hintStep === 1 ? trainTarget?.from ?? null : hintStep === 2 ? trainTarget?.to ?? null : null
   const boardOrientation: 'white' | 'black' = flipBoard
     ? activeRepertoire?.side === 'black'
       ? 'white'
@@ -459,8 +476,8 @@ export function BuildMode() {
         // Daily reminder (once/day/repertoire): mention FSRS queue size to continue streak.
         if (rep.lastDailyReminderDayKey !== today && lastTrainDayKey !== today) {
           const moves = await listAllMoves(rep.id)
-          const trainPositions = [...new Set(moves.map((m) => m.parentId ?? null))]
-          const fsrsCount = (await buildFsrsTrainQueue(rep.id, trainPositions)).length
+          const trainable = computeTrainPositionsForRepertoire(rep.side, moves)
+          const fsrsCount = (await buildFsrsTrainQueue(rep.id, trainable)).length
           if (fsrsCount > 0) {
             const streak = rep.trainStreak ?? 0
             await show(
@@ -533,14 +550,8 @@ export function BuildMode() {
         mainLineFensByRep[rep.id] = computeMainLineTerminalFen(moves)
         const trainable = computeTrainPositionsForRepertoire(rep.side, moves)
         dueCounts[rep.id] = (await buildFsrsTrainQueue(rep.id, trainable)).length
-        if (trainable.length === 0) {
-          masteryByRep[rep.id] = 0
-          return
-        }
         const cards = await db.fsrsCards.where('repertoireId').equals(rep.id).toArray()
-        const seenKeys = new Set(cards.map((x) => x.parentPositionKey))
-        const covered = trainable.reduce((n, pos) => (seenKeys.has(encodeParentKey(pos)) ? n + 1 : n), 0)
-        masteryByRep[rep.id] = Math.round((covered / trainable.length) * 100)
+        masteryByRep[rep.id] = summarizeMastery(trainable, cards).percent
       }),
     )
     setRepertoireCounts(counts)
@@ -568,18 +579,10 @@ export function BuildMode() {
       setSelectedChildIndex(0)
       setMode('build')
       setRevealed(null)
-      exploredByParentRef.current.clear()
       setModal(null)
       setTrainRunActive(false)
       setTrainRunSuspended(false)
-      setTrainRunKind('full')
-      setTrainScopeRootId(null)
-      passedPositionsRef.current = new Set()
-      failedPositionsRef.current = new Set()
-      setTrainRunPositions(null)
-      setTrainRunIndex(0)
-      setTrainPassed(0)
-      setTrainFailed(0)
+      setTrainSession(null)
       setHintStep(0)
       setSettingsOpen(false)
       setFlipBoard(false)
@@ -600,18 +603,10 @@ export function BuildMode() {
       setAllMoves(moves)
       setSelectedChildIndex(0)
       setRevealed(null)
-      exploredByParentRef.current.clear()
       setModal(null)
       setTrainRunActive(false)
       setTrainRunSuspended(false)
-      setTrainRunKind('full')
-      setTrainScopeRootId(null)
-      passedPositionsRef.current = new Set()
-      failedPositionsRef.current = new Set()
-      setTrainRunPositions(null)
-      setTrainRunIndex(0)
-      setTrainPassed(0)
-      setTrainFailed(0)
+      setTrainSession(null)
       setHintStep(0)
       setSettingsOpen(false)
       setFlipBoard(false)
@@ -813,22 +808,6 @@ export function BuildMode() {
     await refreshChildren(activeRepertoireId, null)
   }, [activeRepertoireId, refreshChildren])
 
-  const resetTrainRun = useCallback(() => {
-    exploredByParentRef.current.clear()
-    setTrainRunSuspended(false)
-    setTrainRunKind('full')
-    setTrainScopeRootId(null)
-    passedPositionsRef.current = new Set()
-    failedPositionsRef.current = new Set()
-    setTrainPassed(0)
-    setTrainFailed(0)
-    setTrainRunIndex(0)
-    setTrainCombo(0)
-    trainMovesPlayedRef.current = 0
-    setTrainFoundAnswerIds([])
-    setTrainGreyAutoShapes([])
-  }, [])
-
   const replayToPositionId = useCallback(
     async (posId: string | null) => {
       if (!activeRepertoireId) return
@@ -893,42 +872,95 @@ export function BuildMode() {
     setTrainRunSuspended(true)
     setTrainRunActive(false)
     setMode('build')
-  }, [trainRunActive, currentNodeId])
+    void refreshRepertoireOverview()
+  }, [trainRunActive, currentNodeId, refreshRepertoireOverview, setMode])
+
+  const rateTrainPosition = useCallback(
+    async (kind: TrainRunKind, position: TrainPosition, rating: TrainRating) => {
+      if (kind !== 'fsrs' || !activeRepertoireId) return
+      await recordPositionFsrsReview(activeRepertoireId, position, rating)
+    },
+    [activeRepertoireId],
+  )
+
+  const finishTrainRun = useCallback(
+    async (session: TrainSession, lastRating?: Promise<void>) => {
+      if (!activeRepertoireId) return
+      const { total, passed, failed, failedPositions } = summarizeTrainSession(session)
+      setTrainRunSuspended(false)
+      setTrainRunActive(false)
+      setTrainSession(null)
+      setMode('build')
+      setHintStep(0)
+      setModal({ kind: 'trainSummary', totalPositions: total, passed, failed, failedPositions })
+      try {
+        await lastRating
+        await insertTrainRun({
+          repertoireId: activeRepertoireId,
+          kind: session.kind,
+          scopeRootMoveId: session.scopeRootId,
+          totalPositions: total,
+          passed,
+          failed,
+          movesPlayed: trainMovesPlayedRef.current,
+        })
+      } catch {
+        /* ignore persistence errors */
+      }
+      // Home shows what is left for today: it must reflect this run.
+      await refreshRepertoireOverview()
+    },
+    [activeRepertoireId, refreshRepertoireOverview, setMode],
+  )
 
   const resumeTrainRun = useCallback(async () => {
-    if (!trainRunSuspended) return
-    const pos = suspendedResumeNodeIdRef.current
+    if (!trainRunSuspended || !trainSession) return
+    // The repertoire may have been edited while the run was paused.
+    const session = keepExistingPositions(trainSession, trainPositions)
+    if (session.positions.length === 0) {
+      setTrainRunSuspended(false)
+      setTrainSession(null)
+      setToast({ type: 'info', message: t({ en: 'No trainable position found.', fr: 'Aucune position entraînable trouvée.' }) })
+      return
+    }
+    if (remainingCount(session) === 0) {
+      await finishTrainRun(session)
+      return
+    }
+    const suspendedAt = suspendedResumeNodeIdRef.current
+    const stillThere = suspendedAt == null || movesById.has(suspendedAt)
+    const next = !followsLines(session)
+      ? nextQueuedPosition(session)
+      : stillThere
+        ? suspendedAt
+        : nextLinePosition(session, [], movesById)
+    setTrainSession(session)
     setTrainRunSuspended(false)
     setTrainRunActive(true)
     setMode('train')
-    await replayToPositionId(pos ?? null)
-  }, [trainRunSuspended, replayToPositionId])
+    await replayToPositionId(next ?? null)
+  }, [finishTrainRun, movesById, replayToPositionId, setMode, t, trainPositions, trainRunSuspended, trainSession])
 
   const startTrainRun = useCallback(
-    async (options?: {
-      kind?: TrainRunKind
-      positions?: Array<string | null>
+    async (options: {
+      kind: TrainRunKind
+      positions?: TrainPosition[]
       scopeRootId?: string | null
     }) => {
       if (!activeRepertoireId) return
-      resetTrainRun()
-      const kind = options?.kind ?? 'full'
-      const positions = options?.positions
-      setTrainRunKind(kind)
-      setTrainScopeRootId(options?.scopeRootId ?? null)
-      setTrainRunPositions(positions ?? null)
+      const session = createTrainSession(options.kind, options.positions ?? trainPositions, options.scopeRootId)
+      if (session.positions.length === 0) return
+      trainMovesPlayedRef.current = 0
+      setTrainCombo(0)
+      setTrainFoundAnswerIds([])
+      setTrainGreyAutoShapes([])
+      setTrainRunSuspended(false)
+      setTrainSession(session)
       setTrainRunActive(true)
       setMode('train')
-      trainSessionNonceRef.current += 1
-
-      if (positions && positions.length > 0) {
-        setTrainRunIndex(0)
-        await replayToPositionId(positions[0] ?? null)
-      } else {
-        await goToRoot()
-      }
+      await replayToPositionId((followsLines(session) ? session.scopeRootId : nextQueuedPosition(session)) ?? null)
     },
-    [activeRepertoireId, goToRoot, replayToPositionId, resetTrainRun],
+    [activeRepertoireId, replayToPositionId, setMode, trainPositions],
   )
 
   const startRandomTrainRun = useCallback(
@@ -1320,14 +1352,6 @@ export function BuildMode() {
     }
   }, [modal, openingTagsForSelectedVariant])
 
-  const markExplored = useCallback((parentId: string | null, childId: string | undefined) => {
-    if (childId == null) return
-    const m = exploredByParentRef.current
-    const set = m.get(parentId) ?? new Set<string>()
-    set.add(childId)
-    m.set(parentId, set)
-  }, [])
-
   const truncatePathToNodeId = useCallback(
     (nodeId: string | null) => {
       if (nodeId == null) return []
@@ -1337,49 +1361,6 @@ export function BuildMode() {
     },
     [path],
   )
-
-  const backtrackToNextUnexplored = useCallback(async () => {
-    if (!activeRepertoireId) return
-    if (path.length === 0) return
-
-    setBusy(true)
-    setToast(null)
-    setRevealed(null)
-    setHintStep(0)
-    try {
-      // Walk from the end, looking for a parent with remaining unexplored children.
-      for (let i = path.length - 1; i >= 0; i--) {
-        const currentMove = path[i]!
-        if (trainRunKind === 'selection' && currentMove.id === trainScopeRootId) break
-        const parentId = currentMove.parentId ?? null
-        markExplored(parentId, currentMove.id)
-
-        const siblings = await listChildrenMoves({ repertoireId: activeRepertoireId, parentId })
-        const explored = exploredByParentRef.current.get(parentId) ?? new Set<string>()
-        const remaining = siblings.filter((m) => !explored.has(m.id))
-
-        if (remaining.length > 0) {
-          // Jump back to that parent position, continue from the next variation.
-          await replayToPositionId(parentId)
-          return
-        }
-      }
-
-      // Fully explored: reset and restart from root (fresh tour).
-      exploredByParentRef.current.clear()
-      await goToRoot()
-    } finally {
-      setBusy(false)
-    }
-  }, [
-    activeRepertoireId,
-    goToRoot,
-    markExplored,
-    path,
-    replayToPositionId,
-    trainRunKind,
-    trainScopeRootId,
-  ])
 
   const goBack = useCallback(async () => {
     if (!activeRepertoireId) return
@@ -1557,9 +1538,18 @@ export function BuildMode() {
     [applyBuildMove],
   )
 
+  /** A hint or a mistake: the position counts as not known, right away. */
+  const noteTrainHelp = (answerShown: boolean) => {
+    setTrainCombo(0)
+    if (!trainRunActive || !trainSession) return
+    const { session, rating } = helpPosition(trainSession, currentNodeId, answerShown)
+    setTrainSession(session)
+    if (rating) void rateTrainPosition(session.kind, currentNodeId, rating)
+  }
+
   const onBoardMoveTrain = async (from: Key, to: Key) => {
     if (!activeRepertoireId || !activeRepertoire) rejectBoardMove()
-    if (busy || boardInteractionInFlightRef.current) rejectBoardMove()
+    if (busy || replayingSequence || boardInteractionInFlightRef.current) rejectBoardMove()
     if (!isUsersTurn) rejectBoardMove()
     boardInteractionInFlightRef.current = true
 
@@ -1574,42 +1564,25 @@ export function BuildMode() {
       trainMovesPlayedRef.current += 1
       if (trainRunActive) void touchTrainActivityDay()
 
-      const notation = move.san
-      const parentId = currentNodeId
+      const position = currentNodeId
       const expected = expectedTrainReplies(children, trainMainLineOnly)
 
-      const match = expected.find((m) => m.notation === notation && !trainFoundAnswerIds.includes(m.id))
+      // Compared by squares: the board cannot express anything else (no choice of promotion piece here).
+      const match = expected.find((m) => {
+        if (trainFoundAnswerIds.includes(m.id)) return false
+        const keys = sanToMoveKeys(currentFen, m.notation)
+        return keys?.from === from && keys.to === to
+      })
       if (!match) {
-        setTrainFoundAnswerIds([])
-        setTrainGreyAutoShapes([])
         setTrainMissPulse(true)
         window.setTimeout(() => setTrainMissPulse(false), 450)
-        setTrainCombo(0)
-        if (trainRunActive) {
-          const posKey = parentId ?? null
-          if (!failedPositionsRef.current.has(posKey)) {
-            failedPositionsRef.current.add(posKey)
-            setTrainFailed((n) => n + 1)
-            if (trainRunKind === 'fsrs' && activeRepertoireId) {
-              void recordPositionFsrsReview(activeRepertoireId, posKey, 'again')
-            }
-          }
-        }
-
-        if (trainRunActive && (trainRunKind === 'random' || trainRunKind === 'fsrs') && trainRunPositions) {
-          const nextIdx = trainRunIndex + 1
-          setTrainRunIndex(nextIdx)
-          const nextPos = trainRunPositions[nextIdx]
-          if (nextPos !== undefined) {
-            await replayToPositionId(nextPos)
-            return
-          }
-        }
+        setHintStep(0)
+        noteTrainHelp(true)
         rejectBoardMove()
       }
 
       const nextFound = [...trainFoundAnswerIds, match.id]
-      const allFound = expected.length > 0 && expected.every((m) => nextFound.includes(m.id))
+      const allFound = expected.every((m) => nextFound.includes(m.id))
 
       const greyBrush = 'paleGrey' as DrawShape['brush']
       setTrainGreyAutoShapes((prev) => [
@@ -1617,6 +1590,7 @@ export function BuildMode() {
         { orig: move.from as Key, dest: move.to as Key, brush: greyBrush },
       ])
       setTrainFoundAnswerIds(nextFound)
+      setHintStep(0)
 
       if (!allFound) {
         rejectBoardMove()
@@ -1626,31 +1600,19 @@ export function BuildMode() {
       if (!advance) rejectBoardMove()
 
       await selectVariant(advance)
-      setBusy(true)
-      markExplored(parentId ?? null, advance.id)
-      setTrainCombo((x) => x + 1)
-      if (trainRunActive) {
-        const posKey = parentId ?? null
-        if (!passedPositionsRef.current.has(posKey)) {
-          passedPositionsRef.current.add(posKey)
-          setTrainPassed((n) => n + 1)
-          if (trainRunKind === 'fsrs' && activeRepertoireId) {
-            void recordPositionFsrsReview(activeRepertoireId, posKey, 'good')
-          }
-        }
-      }
+      if (!trainRunActive || !trainSession) return
 
-      if (
-        trainRunActive &&
-        (trainRunKind === 'failed' || trainRunKind === 'random' || trainRunKind === 'fsrs') &&
-        trainRunPositions
-      ) {
-        const nextIdx = trainRunIndex + 1
-        setTrainRunIndex(nextIdx)
-        const nextPos = trainRunPositions[nextIdx]
-        if (nextPos !== undefined) {
-          await replayToPositionId(nextPos)
-        }
+      setBusy(true)
+      if (trainSession.helped?.position !== position) setTrainCombo((x) => x + 1)
+      const { session, rating } = completePosition(trainSession, position)
+      setTrainSession(session)
+      const rated = rating ? rateTrainPosition(session.kind, position, rating) : undefined
+
+      const next = nextQueuedPosition(session)
+      if (next === undefined) {
+        void finishTrainRun(session, rated)
+      } else if (!followsLines(session)) {
+        await replayToPositionId(next)
       }
     } catch (e) {
       if (isBoardMoveRejected(e)) throw e
@@ -1662,128 +1624,54 @@ export function BuildMode() {
   }
 
   useEffect(() => {
-    // Auto-play opponent moves in Train mode.
-    if (mode !== 'train') return
-    if (!activeRepertoireId || !activeRepertoire) return
-    if (busy || boardInteractionInFlightRef.current) return
-    if (isUsersTurn) return
-    if (trainRunKind === 'failed') return
+    // Full repertoire / variation: play the opponent's moves, then go on with the next line.
+    if (mode !== 'train' || !trainRunActive || !trainSession) return
+    if (busy || replayingSequence || boardInteractionInFlightRef.current) return
+    if (!followsLines(trainSession)) return
 
-    if (children.length === 0) return
+    const variants = allMoves.filter((m) => (m.parentId ?? null) === currentNodeId)
+    if (isUsersTurn && variants.length > 0) return
 
-    const explored = exploredByParentRef.current.get(currentNodeId ?? null) ?? new Set<string>()
-    const unexplored = children.filter((m) => !explored.has(m.id))
-    const pool = unexplored.length > 0 ? unexplored : children
-    const opponentMove = pool[Math.floor(Math.random() * pool.length)]
-    if (!opponentMove) return
+    const open = openMoveIds(trainSession, movesById)
+    const replies = variants.filter((m) => open.has(m.id))
+    const reply = replies[Math.floor(Math.random() * replies.length)]
 
-    const t = window.setTimeout(() => {
-      void (async () => {
-        setBusy(true)
-        setToast(null)
-        setRevealed(null)
-        try {
-          await selectVariant(opponentMove)
-          markExplored(currentNodeId ?? null, opponentMove.id)
-        } finally {
-          setBusy(false)
-        }
-      })()
-    }, speedDelay.autoReply)
+    const timer = window.setTimeout(
+      () => {
+        void (async () => {
+          setBusy(true)
+          setToast(null)
+          try {
+            if (reply) {
+              await selectVariant(reply)
+              return
+            }
+            const next = nextLinePosition(trainSession, path.map((m) => m.id), movesById)
+            if (next !== undefined) await replayToPositionId(next)
+          } finally {
+            setBusy(false)
+          }
+        })()
+      },
+      reply ? speedDelay.autoReply : speedDelay.nextLine,
+    )
 
-    return () => window.clearTimeout(t)
+    return () => window.clearTimeout(timer)
   }, [
-    activeRepertoire,
-    activeRepertoireId,
+    allMoves,
     busy,
-    children,
     currentNodeId,
     isUsersTurn,
-    markExplored,
     mode,
+    movesById,
+    path,
+    replayToPositionId,
+    replayingSequence,
     selectVariant,
     speedDelay.autoReply,
-    trainRunKind,
-  ])
-
-  useEffect(() => {
-    // When a line is completed in Train, continue with another line.
-    if (mode !== 'train') return
-    if (!activeRepertoireId || !activeRepertoire) return
-    if (busy || boardInteractionInFlightRef.current) return
-    if (trainRunKind === 'failed') return
-
-    // Leaf reached: no more moves from this node.
-    if (children.length !== 0) return
-    // If repertoire is empty, don't loop.
-    if (currentNodeId == null && path.length === 0) return
-
-    const t = window.setTimeout(() => {
-      void backtrackToNextUnexplored()
-    }, speedDelay.nextLine)
-    return () => window.clearTimeout(t)
-  }, [
-    activeRepertoire,
-    activeRepertoireId,
-    backtrackToNextUnexplored,
-    busy,
-    children.length,
-    currentNodeId,
-    mode,
-    path.length,
     speedDelay.nextLine,
-    trainRunKind,
-  ])
-
-  useEffect(() => {
-    if (!trainRunActive) return
-    if (trainTotal === 0) return
-    if (trainPassed !== trainTotal) return
-    if (!activeRepertoireId) return
-
-    const sid = trainSessionNonceRef.current
-    if (trainStatsInsertedForSessionRef.current === sid) return
-    trainStatsInsertedForSessionRef.current = sid
-
-    const passed = trainPassed
-    const failed = trainFailed
-    const repId = activeRepertoireId
-    const kind = trainRunKind
-    const scopeRoot = trainScopeRootId
-    const total = trainTotal
-    const movesPlayed = trainMovesPlayedRef.current
-
-    void insertTrainRun({
-      repertoireId: repId,
-      kind,
-      scopeRootMoveId: scopeRoot,
-      totalPositions: total,
-      passed,
-      failed,
-      movesPlayed,
-    }).catch(() => {
-      /* ignore persistence errors */
-    })
-
-    setTrainRunSuspended(false)
-    setTrainRunActive(false)
-    setMode('build')
-    setHintStep(0)
-    setModal({
-      kind: 'trainSummary',
-      totalPositions: trainTotal,
-      passed,
-      failed,
-      failedPositions: [...failedPositionsRef.current],
-    })
-  }, [
-    activeRepertoireId,
-    trainFailed,
-    trainPassed,
     trainRunActive,
-    trainRunKind,
-    trainScopeRootId,
-    trainTotal,
+    trainSession,
   ])
 
   const handleCreate = async (title: string, side: Side, description?: string): Promise<boolean> => {
@@ -2984,7 +2872,14 @@ export function BuildMode() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    <button type="button" className="counter mb-0 text-xs" onClick={() => setView('home')}>
+                    <button
+                      type="button"
+                      className="counter mb-0 text-xs"
+                      onClick={() => {
+                        setView('home')
+                        void refreshRepertoireOverview()
+                      }}
+                    >
                       {t({ en: 'Home', fr: 'Accueil' })}
                     </button>
                     <button
@@ -3021,10 +2916,10 @@ export function BuildMode() {
                         onMove={onBoardMoveTrain}
                         lastMove={undefined}
                         selectedSquare={hintSelectedSquare}
-                        drawableEnabled={showBoardAnnotations || trainGreyAutoShapes.length > 0}
-                        drawableVisible={showBoardAnnotations || trainGreyAutoShapes.length > 0}
+                        drawableEnabled={showBoardAnnotations || trainAutoShapes.length > 0}
+                        drawableVisible={showBoardAnnotations || trainAutoShapes.length > 0}
                         shapes={currentShapes}
-                        annotationAutoShapes={trainGreyAutoShapes}
+                        annotationAutoShapes={trainAutoShapes}
                         onShapesChange={(next) => {
                           setShapesByFen((prev) => ({ ...prev, [currentFen]: next }))
                         }}
@@ -3037,20 +2932,9 @@ export function BuildMode() {
                       <button
                         type="button"
                         className="counter mb-0 text-xs"
-                        disabled={!isUsersTurn || !hintMoveKeys}
+                        disabled={!trainTarget || replayingSequence || trainCorrection != null}
                         onClick={() => {
-                          if (!isUsersTurn) return
-                          if (!hintMoveKeys) return
-                          setTrainFoundAnswerIds([])
-                          setTrainGreyAutoShapes([])
-                          if (trainRunActive) {
-                            const posKey = currentNodeId ?? null
-                            if (!failedPositionsRef.current.has(posKey)) {
-                              failedPositionsRef.current.add(posKey)
-                              setTrainFailed((n) => n + 1)
-                            }
-                          }
-                          setTrainCombo(0)
+                          noteTrainHelp(false)
                           setHintStep((prev) => (prev === 0 ? 1 : prev === 1 ? 2 : 0))
                         }}
                       >
@@ -3120,7 +3004,7 @@ export function BuildMode() {
                         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--code-bg)]">
                           <div
                             className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
-                            style={{ width: `${trainTotal === 0 ? 0 : (trainPassed / trainTotal) * 100}%` }}
+                            style={{ width: `${trainTotal === 0 ? 0 : ((trainTotal - trainRemaining) / trainTotal) * 100}%` }}
                           />
                         </div>
                         <div className="mt-2 text-xs opacity-85">
@@ -3143,9 +3027,28 @@ export function BuildMode() {
                         <span className="font-mono">{trainCombo}</span>
                       </div>
                     ) : null}
-                    {trainMissPulse ? (
+                    {trainMissPulse || trainCorrection ? (
                       <div className="mt-2 rounded border border-red-400/40 bg-red-500/10 px-2 py-1 text-xs font-medium text-red-600 dark:text-red-300">
                         {t({ en: 'Incorrect move.', fr: 'Coup incorrect.' })}
+                        {trainCorrection ? (
+                          <>
+                            {' '}
+                            {t(
+                              {
+                                en: 'The right move is {move}. Play it to continue.',
+                                fr: 'Le bon coup est {move}. Joue-le pour continuer.',
+                              },
+                              {
+                                move: `${moveNumberPrefix(path.length, true)}${formatMoveWithNag(trainCorrection.move)}`,
+                              },
+                            )}
+                          </>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {trainCorrection?.move.comment?.trim() ? (
+                      <div className="mt-2 whitespace-pre-wrap text-xs opacity-80">
+                        {trainCorrection.move.comment.trim()}
                       </div>
                     ) : null}
                     {hintStep > 0 ? (

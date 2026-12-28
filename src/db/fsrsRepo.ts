@@ -11,6 +11,8 @@ const f = fsrs({
 
 const NEW_BASE = 5
 const MAX_NEW_PER_DAY = 80
+/** Usual spaced-repetition threshold: a position is acquired once its next review is 3 weeks away. */
+const ACQUIRED_INTERVAL_DAYS = 21
 
 export function encodeParentKey(parentId: string | null): string {
   return parentId ?? '__root__'
@@ -81,66 +83,92 @@ async function ensureFsrsFirstDayKey(repertoireId: string, todayKey: string): Pr
   scheduleRepertoireSync()
 }
 
+/** Positions seen for the very first time today: they use up today's quota of new positions. */
+function countIntroducedToday(cards: StoredFsrsCard[], todayKey: string): number {
+  return cards.filter(
+    (c) => c.reps === 1 && c.last_review != null && dayKeyFromTimestamp(c.last_review) === todayKey,
+  ).length
+}
+
 /**
- * File d’entraînement FSRS : d’abord les cartes dues (échéance ≤ fin de journée), puis des positions neuves selon un plafond qui augmente chaque jour calendaire.
+ * File d’entraînement FSRS : d’abord les cartes dues (échéance ≤ fin de journée), puis des positions neuves selon un
+ * plafond qui augmente chaque jour calendaire, moins celles déjà découvertes aujourd’hui.
  */
+export function pickFsrsQueue({
+  trainPositions,
+  cards,
+  firstDayKey,
+  now,
+}: {
+  trainPositions: Array<string | null>
+  cards: StoredFsrsCard[]
+  /** Undefined while no position of the repertoire has been reviewed. */
+  firstDayKey: string | undefined
+  now: Date
+}): Array<string | null> {
+  const positions = [...new Set(trainPositions)]
+  const todayKey = dayKeyFromTimestamp(now.getTime())
+  const dayIdx = Math.max(0, dayDiffKeys(firstDayKey ?? todayKey, todayKey))
+  const quota = Math.min(MAX_NEW_PER_DAY, NEW_BASE + dayIdx)
+  const maxNew = Math.max(0, quota - countIntroducedToday(cards, todayKey))
+
+  const byKey = new Map(cards.map((c) => [c.parentPositionKey, c]))
+  const eod = endOfToday(now).getTime()
+
+  const due: Array<{ pos: string | null; due: number }> = []
+  const unseen: Array<string | null> = []
+  for (const pos of positions) {
+    const card = byKey.get(encodeParentKey(pos))
+    if (!card) unseen.push(pos)
+    else if (card.due <= eod) due.push({ pos, due: card.due })
+  }
+  due.sort((a, b) => a.due - b.due)
+
+  for (let i = unseen.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[unseen[i], unseen[j]] = [unseen[j], unseen[i]]
+  }
+
+  return [...due.map((d) => d.pos), ...unseen.slice(0, maxNew)]
+}
+
 export async function buildFsrsTrainQueue(
   repertoireId: string,
   trainPositions: Array<string | null>,
   now = new Date(),
 ): Promise<Array<string | null>> {
   if (trainPositions.length === 0) return []
-
-  const todayKey = dayKeyFromTimestamp(now.getTime())
-  await ensureFsrsFirstDayKey(repertoireId, todayKey)
-
   const rep = await db.repertoires.get(repertoireId)
-  const firstDay = rep?.fsrsFirstDayKey ?? todayKey
-  const dayIdx = Math.max(0, dayDiffKeys(firstDay, todayKey))
-  const maxNew = Math.min(MAX_NEW_PER_DAY, NEW_BASE + dayIdx)
+  const cards = await db.fsrsCards.where('repertoireId').equals(repertoireId).toArray()
+  return pickFsrsQueue({ trainPositions, cards, firstDayKey: rep?.fsrsFirstDayKey, now })
+}
 
-  const rows = await db.fsrsCards.where('repertoireId').equals(repertoireId).toArray()
-  const byKey = new Map(rows.map((r) => [r.parentPositionKey, r]))
+export type MasterySummary = { acquired: number; learning: number; unseen: number; percent: number }
 
-  const eod = endOfToday(now).getTime()
-
-  type DueItem = { pos: string | null; due: number }
-  const dueList: DueItem[] = []
-
+/** Acquired / being learned / never seen. `percent` is the share of acquired positions. */
+export function summarizeMastery(trainPositions: Array<string | null>, cards: StoredFsrsCard[]): MasterySummary {
+  const byKey = new Map(cards.map((c) => [c.parentPositionKey, c]))
+  const out: MasterySummary = { acquired: 0, learning: 0, unseen: 0, percent: 0 }
   for (const pos of trainPositions) {
-    const key = encodeParentKey(pos)
-    const row = byKey.get(key)
-    if (!row) continue
-    const card = storedToCard(row)
-    if (card.due.getTime() <= eod) {
-      dueList.push({ pos, due: card.due.getTime() })
-    }
+    const card = byKey.get(encodeParentKey(pos))
+    if (!card) out.unseen += 1
+    else if (card.scheduled_days >= ACQUIRED_INTERVAL_DAYS) out.acquired += 1
+    else out.learning += 1
   }
-  dueList.sort((a, b) => a.due - b.due)
-
-  const seenKeys = new Set(rows.map((r) => r.parentPositionKey))
-  const unseen = trainPositions.filter((pos) => !seenKeys.has(encodeParentKey(pos)))
-
-  const shuffled = [...unseen]
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
-  }
-  const newPicks = shuffled.slice(0, Math.min(maxNew, shuffled.length))
-
-  const out: Array<string | null> = []
-  const seen = new Set<string>()
-  const mark = (p: string | null) => {
-    const k = encodeParentKey(p)
-    if (seen.has(k)) return
-    seen.add(k)
-    out.push(p)
-  }
-
-  for (const d of dueList) mark(d.pos)
-  for (const p of newPicks) mark(p)
-
+  if (trainPositions.length > 0) out.percent = Math.round((out.acquired / trainPositions.length) * 100)
   return out
+}
+
+export function reviewedCard(
+  repertoireId: string,
+  parentId: string | null,
+  existing: StoredFsrsCard | undefined,
+  outcome: 'good' | 'again',
+  now: Date,
+): StoredFsrsCard {
+  const base: Card = existing ? storedToCard(existing) : createEmptyCard(now)
+  const grade = outcome === 'good' ? Rating.Good : Rating.Again
+  return cardToStored(repertoireId, encodeParentKey(parentId), f.next(base, now, grade).card)
 }
 
 export async function recordPositionFsrsReview(
@@ -149,14 +177,9 @@ export async function recordPositionFsrsReview(
   outcome: 'good' | 'again',
   now = new Date(),
 ): Promise<void> {
-  const key = encodeParentKey(parentId)
-  const id = compositeId(repertoireId, key)
-  const existing = await db.fsrsCards.get(id)
-  const base: Card = existing ? storedToCard(existing) : createEmptyCard(now)
-  const grade = outcome === 'good' ? Rating.Good : Rating.Again
-  const { card: next } = f.next(base, now, grade)
-  const row = cardToStored(repertoireId, key, next)
-  await db.fsrsCards.put(row)
+  const existing = await db.fsrsCards.get(compositeId(repertoireId, encodeParentKey(parentId)))
+  await db.fsrsCards.put(reviewedCard(repertoireId, parentId, existing, outcome, now))
+  await ensureFsrsFirstDayKey(repertoireId, dayKeyFromTimestamp(now.getTime()))
 }
 
 export async function deleteFsrsCardsForRepertoire(repertoireId: string): Promise<void> {

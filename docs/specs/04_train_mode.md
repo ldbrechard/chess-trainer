@@ -126,3 +126,29 @@ Pour une position `(repertoireId, parentId)` :
 - Le bouton **Show move** révèle le coup attendu.
 - Je peux naviguer `Back` / `Root` sans modifier la DB.
 
+
+## Règles de session
+Code : `src/features/build/trainSession.ts` (règles, sans React) et `src/db/fsrsRepo.ts` (file FSRS, acquis).
+
+### S1 — Erreur
+- L’app s’arrête sur la position, montre le bon coup (flèche + texte) et la note enregistrée sur ce coup.
+- L’utilisateur doit jouer le bon coup pour continuer.
+- La position revient en fin de session, jusqu’à être jouée sans aide.
+
+### S2 — Indice
+- Dès le premier indice, la position compte comme un échec et FSRS la note « Again ». Elle revient en fin de session.
+
+### S3 — Première tentative
+- Réussites, échecs, résumé, statistiques et note FSRS ne tiennent compte que de la première tentative.
+
+### S4 — Fin de session
+- La session s’arrête quand chaque position a été jouée une fois sans aide.
+- « Tout le répertoire » et « Variante sélectionnée » suivent les lignes, variantes secondaires comprises, puis rejouent les positions manquées une par une. « Positions aléatoires », « FSRS » et « Rejouer les échouées » posent les positions une par une.
+- À la reprise d’une session suspendue, les positions supprimées entre-temps sont oubliées.
+
+### S5 — Quota du jour
+- Positions neuves proposées = 5 + nombre de jours depuis la première révision (maximum 80), moins les positions découvertes aujourd’hui.
+
+### S6 — Acquis
+- Acquise : prochaine révision programmée à 21 jours ou plus. En cours : déjà vue, intervalle plus court. À découvrir : jamais vue.
+- Le pourcentage affiché est la part des positions acquises.

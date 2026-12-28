@@ -171,7 +171,12 @@ export function Board({
             try {
               await onMoveRef.current?.(fromKey, toKey)
             } catch {
-              api.set({ fen: fenRef.current })
+              // chessground has already passed the turn: give it back, or no piece can be moved any more.
+              api.set({
+                fen: fenRef.current,
+                turnColor: turnColorRef.current,
+                movable: { color: turnColorRef.current, dests: destsRef.current },
+              })
             }
           },
         },

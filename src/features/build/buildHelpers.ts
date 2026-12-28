@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js'
+import type { Key } from 'chessground/types'
 import { pickMainLineChild } from '../../chess/moveTree'
 import type { Move, Side } from '../../db/schema'
 
@@ -38,6 +39,18 @@ export function expectedTrainReplies(children: Move[], mainLineOnly: boolean): M
     return main ? [main] : []
   }
   return children
+}
+
+/** Squares of a move written in SAN, or `null` when it cannot be played in this position. */
+export function sanToMoveKeys(fen: string, san: string): { from: Key; to: Key } | null {
+  const c = new Chess()
+  try {
+    c.load(fen)
+    const move = c.move(san)
+    return { from: move.from as Key, to: move.to as Key }
+  } catch {
+    return null
+  }
 }
 
 export function computeTrainPositionsForRepertoire(side: Side, moves: Move[]): Array<string | null> {
