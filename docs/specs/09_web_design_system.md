@@ -1,7 +1,7 @@
 # Web Design System (Desktop)
 
 This document defines the web-only design system and layout rules for Opening Grinder.
-The Today screen, the main navigation and the training session are shared with the phone; the rest of the mobile UX is left unchanged.
+Every page has a phone version, built from the same components (`phone` prop) and the same classes.
 
 ## Implemented theme (web shell)
 
@@ -17,15 +17,17 @@ Single light study theme (**Soft Pro / Lumina Gambit**), scoped via the `.web-sh
 
 Desktop keeps a shared information architecture based on the approved mockups:
 1. Global top bar (`AppHeader`, full width, sticky):
-   - left: logo + app title, then the main navigation: Today, Repertoires
+   - left: logo + app title, then the main navigation: Today, Repertoires, Puzzles, Progress
    - right: last sync, training streak, unified sync + profile container
-2. Main content area (`.app-page`, except Today which goes to the edges):
+2. Main content area (`.session-screen`, with `.page` for the 1120px column; Today goes to the edges):
    - Today
    - Repertoires
    - Build workspace (belongs to Repertoires in the navigation)
+   - Puzzles
+   - Progress
 
 There is no side menu. Statistics open from the profile menu, board settings from Build and from a session.
-On a phone the same navigation is a bottom bar (`AppTabBar`); Build keeps its own tabs and a back button.
+On a phone the same navigation is a bottom bar (`AppTabBar`); Build adds its own tabs under the board and a back button.
 
 ## Today Layout (Mockup-Aligned)
 
@@ -45,31 +47,33 @@ On a phone the same navigation is a bottom bar (`AppTabBar`); Build keeps its ow
 
 ## Repertoires Layout
 
-- Repertoire cards:
-  - title + optional short description (small italic)
-  - mastery percentage
-  - positions count (not variations)
-  - max depth
-  - last train date
-  - FSRS due count (moves pending proxy)
-- Actions next to the title:
-  - create repertoire
-  - import repertoire
-  - explore repertoires
+`RepertoiresScreen` uses the same data as Today (`TodayPlan.repertoires`).
 
-## Build Layout (Mockup-Aligned)
+- Two sections: with White, with Black.
+- Row: board, title, description, first moves, number of moves and positions; what there is to review today, or the day of the next review; acquired / in progress / to discover.
+- Actions: "Reviser" (only when something is due) or "Reprendre" (paused session), "Ouvrir", and "..." for rename, export, share, delete.
+- Phone: the whole row opens Build, where the "..." menu has the same actions.
 
-- Header row inside content:
-  - current active repertoire selector
-  - Train and Puzzles actions
-- 3-column workspace:
-  - Move tree / notes area
-  - Board area with:
-    - Stockfish mini-panel next to the board (on/off icon + eval bar)
-    - annotation toolbar below board (horizontal)
-    - move navigation buttons (start, previous, next, end)
-  - Opening explorer area (without Stockfish header card)
-  - Analysis column with move metadata and clickable NAG icon bar
+## Build Layout
+
+See `02_build_mode.md`. From 1280px: moves, board, details. From 1024px: the details go under the board. The board never needs scrolling (`--board` depends on the window height).
+
+## Puzzles Layout
+
+See `08_puzzle_mode.md`. Board on the left, question, results and settings on the right. On a phone the settings open from the header.
+
+## Progress Layout
+
+`ProgressScreen`, computed by `summarizeProgress` (`progress.ts`) with the repertoire overview.
+
+- Acquired positions over all the positions to know, streak, first-try rate (average per session).
+- Moves played per day over 21 days; reviews of today and of the next 5 days (new positions are only counted for today).
+- Table by repertoire (desktop only).
+
+## Shared Pieces
+
+- `.session-btn` (`.is-primary` for the main action, one per page or per row), `.session-icon-btn`, `.chips` (small choices), `.select`, `MasteryBar`, `ActionMenu` ("..." button), `AppToast` (messages, on every page).
+- Buttons are 48px high, 44px in dense places.
 
 ## Training Session Layout
 
@@ -82,13 +86,12 @@ On a phone the same navigation is a bottom bar (`AppTabBar`); Build keeps its ow
 - Web tokens live on `.web-shell` (no alternate web theme in settings).
 - Implemented mockup-aligned global shell:
   - top bar with the main navigation
-  - Today, Repertoires and Build pages rendered inside the same shell
-- Implemented mockup-aligned Today, Repertoires and Build functional deltas listed above.
+  - Today, Repertoires, Build, Puzzles and Progress pages rendered inside the same shell
+- The dialogs (create, import, share, settings...) keep their older layout; only their buttons follow the new pages.
 
 ## Guardrails
 
 - New web modules should consume existing CSS variables (`--bg`, `--text`, `--accent`, etc.).
-- New mobile modules must not be forced to adopt the web shell.
 - Keep this file updated whenever:
   - new web primitives are introduced,
   - token names change,

@@ -1,11 +1,6 @@
 /** Stockfish 17.1 lite (single-thread WASM) via UCI in a dedicated Web Worker. */
 
-export type EngineEval = {
-  cp?: number
-  mate?: number
-  depth?: number
-  pvUci?: string[]
-}
+import { parseEngineLines, type EngineEval } from './engineEval'
 
 function stockfishWorkerUrl(): string {
   const base = import.meta.env.BASE_URL
@@ -20,43 +15,6 @@ function splitLines(raw: unknown): string[] {
     .map((l) => l.trim())
     .filter(Boolean)
 }
-
-function parseEvalFromUciOutput(text: string): EngineEval {
-  let cp: number | undefined
-  let mate: number | undefined
-  let depth: number | undefined
-  let pvUci: string[] | undefined
-  for (const line of text.split(/\n/)) {
-    if (!line.startsWith('info')) continue
-    const depthM = line.match(/\bdepth (\d+)\b/)
-    if (depthM) depth = Number(depthM[1])
-    const cpM = line.match(/\bscore cp (-?\d+)\b/)
-    if (cpM) cp = Number(cpM[1])
-    const mateM = line.match(/\bscore mate (-?\d+)\b/)
-    if (mateM) mate = Number(mateM[1])
-    const pvM = line.match(/\bpv (.+)$/)
-    if (pvM) {
-      pvUci = pvM[1]
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
-    }
-  }
-  return { cp, mate, depth, pvUci }
-}
-
-function formatEval(e: EngineEval | null): string {
-  if (!e) return '…'
-  if (e.mate != null) return `#${e.mate}`
-  if (e.cp != null) {
-    const pawns = e.cp / 100
-    const sign = pawns > 0 ? '+' : ''
-    return `${sign}${pawns.toFixed(1)}`
-  }
-  return '—'
-}
-
-export { formatEval }
 
 export class StockfishBrowserEngine {
   private worker: Worker | null = null
@@ -147,21 +105,29 @@ export class StockfishBrowserEngine {
     return next
   }
 
-  async analyzeFen(
+  /** Best lines of a position, best first. An aborted analysis gives its place to the next one at once. */
+  async analyze(
     fen: string,
-    opts?: { depth?: number; movetimeMs?: number },
-  ): Promise<EngineEval> {
+    { lines = 1, depth, movetimeMs, signal }: { lines?: number; depth: number; movetimeMs: number; signal?: AbortSignal },
+  ): Promise<EngineEval[]> {
     return this.locked(async () => {
+      signal?.throwIfAborted()
       await this.init()
+      signal?.throwIfAborted()
       const w = this.ensureWorker()
-      const depth = opts?.depth ?? 12
-      const movetime = opts?.movetimeMs ?? 450
-      w.postMessage('ucinewgame')
-      w.postMessage(`position fen ${fen}`)
-      const out = await this.collectUntilBestmove(w, () => {
-        w.postMessage(`go depth ${depth} movetime ${movetime}`)
-      })
-      return parseEvalFromUciOutput(out)
+      const stop = () => w.postMessage('stop')
+      try {
+        const output = await this.collectUntilBestmove(w, () => {
+          signal?.addEventListener('abort', stop, { once: true })
+          w.postMessage(`setoption name MultiPV value ${lines}`)
+          w.postMessage(`position fen ${fen}`)
+          w.postMessage(`go depth ${depth} movetime ${movetimeMs}`)
+        })
+        signal?.throwIfAborted()
+        return parseEngineLines(output, fen.split(' ')[1] === 'b' ? 'b' : 'w')
+      } finally {
+        signal?.removeEventListener('abort', stop)
+      }
     })
   }
 

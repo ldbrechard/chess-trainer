@@ -4,7 +4,7 @@ import type { DrawShape } from 'chessground/draw'
 
 import { useI18n } from '../../../i18n'
 import { sanToMoveKeys } from '../buildHelpers'
-import { formatMoveWithNag, moveNumberPrefix } from '../MoveTreeView'
+import { formatMoveWithNag, moveNumberPrefix } from '../notation'
 import { daysUntil, type ReportedMiss, type TrainReport, type UpcomingDay } from '../trainReport'
 import { RepertoirePreviewBoard } from './RepertoirePreviewBoard'
 

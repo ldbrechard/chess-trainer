@@ -6,10 +6,11 @@ import { UserProfileChrome } from '../../../components/UserProfileChrome'
 import type { Side } from '../../../db/schema'
 import { useI18n } from '../../../i18n'
 import { useAppSync } from '../../../sync/useAppSync'
-import { formatMoveWithNag, moveNumberPrefix } from '../MoveTreeView'
+import { describeMastery, useDayLabel, type Translate } from '../labels'
+import { formatMoveWithNag, moveNumberPrefix } from '../notation'
 import type { RepertoireDay, StubbornPosition, TodayPlan } from '../todayPlan'
-import { daysUntil } from '../trainReport'
 import { Streak } from './AppNav'
+import { MasteryBar } from './MasteryBar'
 import { RepertoirePreviewBoard } from './RepertoirePreviewBoard'
 
 export type PausedSession = { repertoireId: string; title: string; remaining: number; total: number }
@@ -30,18 +31,6 @@ type Props = {
   onImport: () => void
 }
 
-/** « demain », « mercredi », « le 12 janvier »: used after « Prochaine révision » and « retour ». */
-function useDayLabel() {
-  const { t, language } = useI18n()
-  return (at: number): string => {
-    const date = new Date(at)
-    const days = daysUntil(at, new Date())
-    if (days <= 1) return t({ en: 'tomorrow', fr: 'demain' })
-    if (days < 7) return t({ en: 'on {day}', fr: '{day}' }, { day: date.toLocaleDateString(language, { weekday: 'long' }) })
-    return t({ en: 'on {day}', fr: 'le {day}' }, { day: date.toLocaleDateString(language, { day: 'numeric', month: 'long' }) })
-  }
-}
-
 export function TodayScreen(props: Props) {
   const { plan, paused, busy, phone, onReview, onResume, onOpen, onShowRepertoires } = props
   const { t } = useI18n()
@@ -59,7 +48,7 @@ export function TodayScreen(props: Props) {
     </header>
   ) : null
 
-  if (plan?.repertoireCount === 0) {
+  if (plan?.repertoires.length === 0) {
     return (
       <>
         {bar}
@@ -205,8 +194,6 @@ function Hero({ plan, paused, busy, onReview, onResume, onShowRepertoires }: Pro
   )
 }
 
-type Translate = ReturnType<typeof useI18n>['t']
-
 function describeCounts(t: Translate, reviews: number, discoveries: number): string {
   const seen =
     reviews === 1
@@ -259,14 +246,8 @@ function RepertoireRow({
 }) {
   const { t } = useI18n()
   const dayLabel = useDayLabel()
-  const { acquired, learning, unseen } = day.mastery
   const count = day.reviews + day.discoveries
   const side = day.side === 'white' ? t({ en: 'White', fr: 'Blancs' }) : t({ en: 'Black', fr: 'Noirs' })
-  const progress = [
-    t({ en: '{count} acquired', fr: acquired < 2 ? '{count} acquise' : '{count} acquises' }, { count: acquired }),
-    t({ en: '{count} in progress', fr: '{count} en cours' }, { count: learning }),
-    t({ en: '{count} to discover', fr: '{count} à découvrir' }, { count: unseen }),
-  ].join(', ')
 
   return (
     <li>
@@ -282,12 +263,8 @@ function RepertoireRow({
               : t({ en: '{side}, {count} positions to know', fr: '{side}, {count} positions à connaître' }, { side, count: day.positions })}
           </span>
         </div>
-        <div className="today-mastery" aria-hidden>
-          {acquired > 0 ? <div className="is-acquired" style={{ flexGrow: acquired }} /> : null}
-          {learning > 0 ? <div className="is-learning" style={{ flexGrow: learning }} /> : null}
-          {unseen > 0 ? <div style={{ flexGrow: unseen }} /> : null}
-        </div>
-        <span>{progress}</span>
+        <MasteryBar mastery={day.mastery} />
+        <span>{describeMastery(t, day.mastery)}</span>
         {day.nextReview != null ? (
           <strong>{t({ en: 'Up to date, back {day}', fr: 'À jour, retour {day}' }, { day: dayLabel(day.nextReview) })}</strong>
         ) : null}

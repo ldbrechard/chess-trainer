@@ -1,32 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ArrowUpRight,
-  Check,
-  ChevronLeft,
-  Circle,
-  Compass,
-  Download,
-  Eye,
-  Flame,
-  GitBranch,
-  Pencil,
-  Power,
-  Settings,
-  Share2,
-  SkipForward,
-  Trash2,
-  X,
-} from 'lucide-react'
 import { Chess } from 'chess.js'
 import type { Key } from 'chessground/types'
 import type { DrawShape } from 'chessground/draw'
 
 import { Board } from '../../components/Board'
-import { EvalBar } from '../../components/EvalBar'
-import { SyncErrorNotice } from '../../components/SyncCloudIndicator'
-import { UserProfileChrome } from '../../components/UserProfileChrome'
 import { computeDests } from '../../chess/computeDests'
-import { buildMoveForest, pathToIdSet, pickMainLineChild } from '../../chess/moveTree'
+import { buildMoveForest, pickMainLineChild } from '../../chess/moveTree'
 import type { Move, Repertoire, Side } from '../../db/schema'
 import {
   addMove,
@@ -44,7 +23,7 @@ import {
   updateRepertoireMetadata,
   updateRepertoireNotificationSettings,
 } from '../../db/repertoireRepo'
-import { buildFsrsTrainQueue, recordPositionFsrsReview, summarizeMastery } from '../../db/fsrsRepo'
+import { buildFsrsTrainQueue, recordPositionFsrsReview } from '../../db/fsrsRepo'
 import { db } from '../../db/schema'
 import {
   computeCurrentStreak,
@@ -54,38 +33,18 @@ import {
   touchTrainActivityDay,
 } from '../../db/trainStatsRepo'
 import { exportRepertoireToPgn } from '../../lib/pgnImportExport'
-import { normalizeToUsefulPuzzleTag } from '../../lib/puzzleOpeningTags'
-import { doesAnyPuzzleExistForOpeningTag, fetchPuzzlesByOpeningTags } from '../../lib/puzzleRepo'
-import {
-  areUciMovesEquivalent,
-  openingNameToCanonicalTag,
-  playUci,
-  preparePuzzle,
-  type PuzzleDifficulty,
-  type PuzzlePrepared,
-  uciToMoveKeys,
-  uciFromBoardMove,
-} from '../../lib/puzzleUtils'
-import type { EngineEval } from '../../lib/stockfishClient'
-import { formatEval, StockfishBrowserEngine } from '../../lib/stockfishClient'
 import { ImportRepertoireModal } from '../repertoire/ImportRepertoireModal'
 import { ShareRepertoireModal } from '../repertoire/ShareRepertoireModal'
-import { MoveTreeView } from './MoveTreeView'
 import { useDevice } from '../../hooks/useDevice'
 import { useI18n } from '../../i18n'
 import { useAppShellStore } from '../../stores/appShellStore'
 import { subscribeRepertoireSync } from '../../sync/repertoireSync'
-import { OpeningExplorer } from './OpeningExplorer'
 import {
   compareRepertoiresByLastTrainDesc,
-  computeMainLineTerminalFen,
-  computeMaxDepthForRepertoire,
   computeTrainPositionsForRepertoire,
   expectedTrainReplies,
-  formatLastTrainLabel,
   isBoardMoveRejected,
   lineToPgnMoves,
-  pvUciToSanLine,
   rejectBoardMove,
   sanToMoveKeys,
   sideToTurn,
@@ -97,8 +56,6 @@ import type {
   ListView,
   Modal,
   PlaybackSettings,
-  RepertoireCounts,
-  RepertoireMastery,
   Toast,
   TrainRunKind,
 } from './buildTypes'
@@ -120,31 +77,29 @@ import {
 } from './trainSession'
 import { describeMisses, summarizeSchedule, type TrainReport } from './trainReport'
 import { buildTodayPlan, type RepertoireInput, type TodayPlan } from './todayPlan'
-import {
-  persistPlaybackSettings,
-  persistPlayedPuzzleIds,
-  readPlaybackSettings,
-  readPlayedPuzzleIds,
-  SPEED_DELAY_MS,
-} from './playbackSettings'
+import { summarizeProgress, type ProgressSummary } from './progress'
+import { positionsFrom, reviewStart } from './moveRows'
+import { formatMoveWithNag, moveNumberPrefix } from './notation'
+import { persistPlaybackSettings, readPlaybackSettings, SPEED_DELAY_MS } from './playbackSettings'
+import { useEngine } from './useEngine'
+import { usePuzzles, type PuzzleScope } from './usePuzzles'
+import { useRepertoireActions, type RepertoireActionHandlers } from './useRepertoireActions'
 import { AppHeader, AppTabBar } from './components/AppNav'
+import { AppToast } from './components/AppToast'
+import { BuildScreen } from './components/BuildScreen'
 import { CreateRepertoireModal } from './components/CreateRepertoireModal'
 import { ModalFrame } from './components/ModalFrame'
-import { PuzzleSessionTimer } from './components/PuzzleSessionTimer'
-import { RepertoirePreviewBoard } from './components/RepertoirePreviewBoard'
-import { SettingsPanelBody, SettingsPopup } from './components/SettingsPanel'
+import type { MoveNoteDraft } from './components/MoveNote'
+import { ProgressScreen } from './components/ProgressScreen'
+import { PuzzlesScreen } from './components/PuzzlesScreen'
+import { RepertoiresScreen } from './components/RepertoiresScreen'
+import { SettingsPopup } from './components/SettingsPanel'
 import { TodayScreen } from './components/TodayScreen'
 import { TrainScreen, type TrainOutcome } from './components/TrainScreen'
 import { TrainSummaryScreen } from './components/TrainSummaryScreen'
 
-const ANNOTATION_BRUSH_CYCLE = ['green', 'red', 'blue'] as const satisfies readonly AnnotationBrush[]
 const NO_SHAPES: DrawShape[] = []
 const NO_DESTS = new Map<Key, Key[]>()
-const STOCKFISH_VERSION_LABEL = 'Stockfish 17.1'
-
-/** Rose–violet callout for in-progress / paused training (Build). */
-const TRAIN_IN_PROGRESS_CALLOUT_CLASS =
-  'rounded-md border border-fuchsia-400/45 bg-gradient-to-br from-rose-50 via-fuchsia-50 to-violet-100 px-3 py-3 text-left text-sm text-[var(--text-h)] shadow-sm dark:border-fuchsia-500/30 dark:from-rose-950/35 dark:via-fuchsia-950/25 dark:to-violet-950/40'
 
 export function BuildMode() {
   const { t } = useI18n()
@@ -155,12 +110,6 @@ export function BuildMode() {
   const setMode = useAppShellStore((s) => s.setMode)
   const settingsOpen = useAppShellStore((s) => s.settingsOpen)
   const setSettingsOpen = useAppShellStore((s) => s.setSettingsOpen)
-  const mobileBuildTab = useAppShellStore((s) => s.mobileBuildTab)
-  const setMobileBuildTab = useAppShellStore((s) => s.setMobileBuildTab)
-  const mobileHomeSideTab = useAppShellStore((s) => s.mobileHomeSideTab)
-  const setMobileHomeSideTab = useAppShellStore((s) => s.setMobileHomeSideTab)
-  const [homeHelpOpen, setHomeHelpOpen] = useState(false)
-  const [homeAddRepertoireOpen, setHomeAddRepertoireOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [createRepertoireOpen, setCreateRepertoireOpen] = useState(false)
   const [createRepertoireSide, setCreateRepertoireSide] = useState<Side | null>(null)
@@ -169,12 +118,8 @@ export function BuildMode() {
   const [renameDraft, setRenameDraft] = useState('')
   const [renameDescriptionDraft, setRenameDescriptionDraft] = useState('')
   const [repertoires, setRepertoires] = useState<Repertoire[]>([])
-  const [repertoireCounts, setRepertoireCounts] = useState<RepertoireCounts>({})
-  const [repertoireDueCounts, setRepertoireDueCounts] = useState<RepertoireCounts>({})
-  const [repertoireMaxDepth, setRepertoireMaxDepth] = useState<RepertoireCounts>({})
-  const [repertoireMastery, setRepertoireMastery] = useState<RepertoireMastery>({})
-  const [repertoireMainLineFens, setRepertoireMainLineFens] = useState<Record<string, string>>({})
-  const [todayPlan, setTodayPlan] = useState<TodayPlan | null>(null)
+  const [overview, setOverview] = useState<{ plan: TodayPlan; progress: ProgressSummary } | null>(null)
+  const todayPlan = overview?.plan ?? null
   const [activeRepertoireId, setActiveRepertoireId] = useState<string | null>(null)
   const [activeRepertoire, setActiveRepertoire] = useState<Repertoire | null>(null)
   /** The active repertoire once its moves are on screen; `null` while it is being read. */
@@ -190,9 +135,8 @@ export function BuildMode() {
   const [allMoves, setAllMoves] = useState<Move[]>([])
 
   const [toast, setToast] = useState<Toast>(null)
+  const closeToast = useCallback(() => setToast(null), [])
   const [busy, setBusy] = useState(false)
-  const [selectedChildIndex, setSelectedChildIndex] = useState<number>(0)
-  const [, setRevealed] = useState<string | null>(null)
   const [playbackSettings, setPlaybackSettings] = useState<PlaybackSettings>(() => readPlaybackSettings())
   const notificationsSupported = typeof window !== 'undefined' && 'Notification' in window
   const [flipBoard, setFlipBoard] = useState(false)
@@ -204,19 +148,8 @@ export function BuildMode() {
   const [pendingArrowFrom, setPendingArrowFrom] = useState<Key | null>(null)
   const [pendingArrowTo, setPendingArrowTo] = useState<Key | null>(null)
   const arrowDragFromRef = useRef<Key | null>(null)
-  const [openingExplorerCollapsed, setOpeningExplorerCollapsed] = useState(false)
   /** True while a user drag is being applied — avoids setBusy() + await flushing a Board update with stale FEN. */
   const boardInteractionInFlightRef = useRef(false)
-  const [engineBuildOn, setEngineBuildOn] = useState(false)
-  const [positionEval, setPositionEval] = useState<EngineEval | null>(null)
-  const [positionEvalBusy, setPositionEvalBusy] = useState(false)
-  const stockfishRef = useRef<StockfishBrowserEngine | null>(null)
-
-  const stockfishEvaluateFen = useCallback((fen: string) => {
-    const eng = stockfishRef.current
-    if (!eng) return Promise.reject(new Error('Stockfish inactif'))
-    return eng.analyzeFen(fen, { depth: 10, movetimeMs: 300 })
-  }, [])
   const [modal, setModal] = useState<Modal>(null)
   const [fsrsQueuePreviewCount, setFsrsQueuePreviewCount] = useState<number | null>(null)
 
@@ -237,23 +170,8 @@ export function BuildMode() {
   const [trainMainLineOnly, setTrainMainLineOnly] = useState(true)
   const [trainFoundAnswerIds, setTrainFoundAnswerIds] = useState<string[]>([])
   const [trainGreyAutoShapes, setTrainGreyAutoShapes] = useState<DrawShape[]>([])
-  const [puzzleDifficulty, setPuzzleDifficulty] = useState<PuzzleDifficulty>('medium')
-  const [puzzleQueue, setPuzzleQueue] = useState<PuzzlePrepared[]>([])
-  const [puzzleIndex, setPuzzleIndex] = useState(0)
-  const [puzzleFen, setPuzzleFen] = useState<string | null>(null)
-  const [puzzleStep, setPuzzleStep] = useState(0)
-  const [puzzleResultsByIndex, setPuzzleResultsByIndex] = useState<Record<number, 'pass' | 'fail'>>({})
-  const [puzzleFrontierIndex, setPuzzleFrontierIndex] = useState(0)
-  const [puzzleFeedback, setPuzzleFeedback] = useState<'pass' | 'fail' | null>(null)
-  const [puzzleOpeningTags, setPuzzleOpeningTags] = useState<string[]>([])
-  const [puzzleStartTagsDraft, setPuzzleStartTagsDraft] = useState<string[]>([])
-  const [puzzleLoading, setPuzzleLoading] = useState(false)
-  const [puzzleShowHint, setPuzzleShowHint] = useState(false)
-  const [puzzleStartedAtMs, setPuzzleStartedAtMs] = useState<number | null>(null)
-  const [puzzleDurationsMs, setPuzzleDurationsMs] = useState<number[]>([])
-  const [playedPuzzleIds, setPlayedPuzzleIds] = useState<Set<string>>(() => readPlayedPuzzleIds())
-  const openingNameCacheRef = useRef<Map<string, string | null>>(new Map())
-  const usefulTagExistenceCacheRef = useRef<Map<string, boolean>>(new Map())
+  /** Openings chosen for the puzzles; by default, the repertoire opened last. */
+  const [puzzleChoice, setPuzzleChoice] = useState<Omit<PuzzleScope, 'side'> | null>(null)
 
   const trainMovesPlayedRef = useRef(0)
 
@@ -293,26 +211,18 @@ export function BuildMode() {
     return computeTrainPositionsForRepertoire(activeRepertoire.side, allMoves)
   }, [activeRepertoire, allMoves])
 
-  const selectionTrainPositions = useMemo(() => {
-    if (currentNodeId == null) return trainPositions
-
-    const isInSubtree = (positionId: string | null) => {
-      if (positionId === currentNodeId) return true
-      let cursor = positionId
-      while (cursor != null) {
-        if (cursor === currentNodeId) return true
-        cursor = movesById.get(cursor)?.parentId ?? null
-      }
-      return false
-    }
-
-    return trainPositions.filter(isInSubtree)
+  const selectionTrainPositions = useMemo(
+    () => positionsFrom(currentNodeId, movesById, trainPositions),
+    [currentNodeId, movesById, trainPositions],
+  )
+  /** What the main button of Build asks: the variation on the board, or everything from the start. */
+  const variationReview = useMemo(() => {
+    const scopeRootId = reviewStart(currentNodeId, movesById, trainPositions)
+    return { scopeRootId, positions: positionsFrom(scopeRootId, movesById, trainPositions) }
   }, [currentNodeId, movesById, trainPositions])
 
   const trainSummary = trainSession ? summarizeTrainSession(trainSession) : null
   const trainTotal = trainSummary?.total ?? 0
-  const trainPassed = trainSummary?.passed ?? 0
-  const trainFailed = trainSummary?.failed ?? 0
   const trainRemaining = trainSession ? remainingCount(trainSession) : 0
   const expectedTrainRepliesList = useMemo((): Move[] => {
     if (mode !== 'train' || !isUsersTurn) return []
@@ -364,55 +274,8 @@ export function BuildMode() {
       ? 'black'
       : 'white'
   const boardDests = showDests ? dests : new Map<Key, Key[]>()
-  const stockfishPvLine = useMemo(() => pvUciToSanLine(currentFen, positionEval?.pvUci), [currentFen, positionEval?.pvUci])
   const currentShapes = shapesByFen[currentFen] ?? []
-  const puzzleChess = useMemo(() => {
-    if (!puzzleFen) return null
-    const c = new Chess()
-    try {
-      c.load(puzzleFen)
-      return c
-    } catch {
-      return null
-    }
-  }, [puzzleFen])
-  const puzzleTurnColor = puzzleChess?.turn() === 'w' ? 'white' : 'black'
-  const puzzleDests = useMemo(() => {
-    if (!puzzleChess) return new Map<Key, Key[]>()
-    return computeDests(puzzleChess)
-  }, [puzzleChess])
-  const activePuzzle = puzzleQueue[puzzleIndex] ?? null
-  const puzzleResultEntries = useMemo(
-    () =>
-      Object.entries(puzzleResultsByIndex)
-        .map(([k, result]) => ({ puzzleIndex: Number(k), result }))
-        .filter((x) => Number.isFinite(x.puzzleIndex))
-        .sort((a, b) => a.puzzleIndex - b.puzzleIndex),
-    [puzzleResultsByIndex],
-  )
   const speedDelay = SPEED_DELAY_MS[playbackSettings.animationSpeed]
-  const puzzleHintShape = useMemo((): DrawShape[] => {
-    if (!puzzleShowHint || !activePuzzle) return []
-    const next = activePuzzle.solutionUci[puzzleStep]
-    if (!next) return []
-    const keys = uciToMoveKeys(next)
-    if (!keys) return []
-    return [{ orig: keys.from, dest: keys.to, brush: 'green' as DrawShape['brush'] }]
-  }, [activePuzzle, puzzleShowHint, puzzleStep])
-  const puzzleAverageMs = useMemo(() => {
-    if (puzzleDurationsMs.length === 0) return 0
-    return Math.round(puzzleDurationsMs.reduce((sum, x) => sum + x, 0) / puzzleDurationsMs.length)
-  }, [puzzleDurationsMs])
-  const puzzleStartPreviewTurnColor = useMemo<'white' | 'black'>(() => {
-    try {
-      const c = new Chess()
-      c.load(currentFen)
-      return c.turn() === 'w' ? 'white' : 'black'
-    } catch {
-      return 'white'
-    }
-  }, [currentFen])
-
   const annotationPreviewAutoShapes = useMemo((): DrawShape[] => {
     if (annotationTool !== 'arrow') return []
     if (!pendingArrowFrom || !pendingArrowTo || pendingArrowFrom === pendingArrowTo) return []
@@ -421,23 +284,12 @@ export function BuildMode() {
   }, [annotationBrush, annotationTool, pendingArrowFrom, pendingArrowTo])
 
   const isAnnotating = mode === 'build' && annotationTool !== 'none'
-  const whiteRepertoires = useMemo(() => repertoires.filter((r) => r.side === 'white'), [repertoires])
-  const blackRepertoires = useMemo(() => repertoires.filter((r) => r.side === 'black'), [repertoires])
-  const mobileHomeRepertoireList = useMemo(() => {
-    const sorted = [...repertoires].sort(compareRepertoiresByLastTrainDesc)
-    if (mobileHomeSideTab === 'white') return sorted.filter((r) => r.side === 'white')
-    if (mobileHomeSideTab === 'black') return sorted.filter((r) => r.side === 'black')
-    return sorted
-  }, [repertoires, mobileHomeSideTab])
   useEffect(() => {
     persistPlaybackSettings(playbackSettings)
   }, [playbackSettings])
 
   useEffect(() => {
     if (view !== 'session') lastListViewRef.current = view
-    if (view === 'repertoires') return
-    setHomeHelpOpen(false)
-    setHomeAddRepertoireOpen(false)
   }, [view])
 
   const toggleRepertoireNotifications = useCallback(() => {
@@ -554,41 +406,22 @@ export function BuildMode() {
     setRepertoires(reps)
 
     const inputs = new Map<string, RepertoireInput>()
-    const counts: RepertoireCounts = {}
-    const dueCounts: RepertoireCounts = {}
-    const maxDepthByRep: RepertoireCounts = {}
-    const masteryByRep: RepertoireMastery = {}
-    const mainLineFensByRep: Record<string, string> = {}
     await Promise.all(
       reps.map(async (rep) => {
         const moves = await listAllMoves(rep.id)
-        counts[rep.id] = moves.length
-        maxDepthByRep[rep.id] = computeMaxDepthForRepertoire(moves)
-        mainLineFensByRep[rep.id] = computeMainLineTerminalFen(moves)
-        const trainable = computeTrainPositionsForRepertoire(rep.side, moves)
-        dueCounts[rep.id] = (await buildFsrsTrainQueue(rep.id, trainable)).length
         const cards = await db.fsrsCards.where('repertoireId').equals(rep.id).toArray()
-        masteryByRep[rep.id] = summarizeMastery(trainable, cards).percent
         const fsrsFirstDayKey = (await db.repertoires.get(rep.id))?.fsrsFirstDayKey
-        inputs.set(rep.id, { id: rep.id, title: rep.title, side: rep.side, fsrsFirstDayKey, moves, cards })
+        const { id, title, description, side } = rep
+        inputs.set(id, { id, title, description, side, fsrsFirstDayKey, moves, cards })
       }),
     )
     const [runs, streak] = await Promise.all([listTrainRuns({}), computeCurrentStreak()])
     // A newer request has read the database after this one.
     if (request !== overviewRequestRef.current) return reps
-    setTodayPlan(
-      buildTodayPlan({
-        repertoires: [...reps].sort(compareRepertoiresByLastTrainDesc).map((rep) => inputs.get(rep.id)!),
-        runs,
-        streak,
-        now: new Date(),
-      }),
-    )
-    setRepertoireCounts(counts)
-    setRepertoireDueCounts(dueCounts)
-    setRepertoireMaxDepth(maxDepthByRep)
-    setRepertoireMastery(masteryByRep)
-    setRepertoireMainLineFens(mainLineFensByRep)
+    const now = new Date()
+    const repertoires = [...reps].sort(compareRepertoiresByLastTrainDesc).map((rep) => inputs.get(rep.id)!)
+    const plan = buildTodayPlan({ repertoires, runs, streak, now })
+    setOverview({ plan, progress: summarizeProgress({ plan, repertoires, runs, now }) })
     return reps
   }, [])
 
@@ -617,9 +450,7 @@ export function BuildMode() {
       setCurrentNodeId(null)
       setPath([])
       setChildren([])
-      setSelectedChildIndex(0)
       setMode('build')
-      setRevealed(null)
       setModal(null)
       setTrainRunActive(false)
       setTrainRunSuspended(false)
@@ -647,8 +478,6 @@ export function BuildMode() {
       setPath([])
       setChildren(kids)
       setAllMoves(moves)
-      setSelectedChildIndex(0)
-      setRevealed(null)
       setModal(null)
       setTrainRunActive(false)
       setTrainRunSuspended(false)
@@ -675,14 +504,6 @@ export function BuildMode() {
   }, [mode])
 
   useEffect(() => {
-    if (!device.isMobile) setMobileBuildTab('tree')
-  }, [device.isMobile, setMobileBuildTab])
-
-  useEffect(() => {
-    if (device.isMobile && view === 'session' && mode === 'build') setMobileBuildTab('tree')
-  }, [activeRepertoireId, device.isMobile, mode, view, setMobileBuildTab])
-
-  useEffect(() => {
     if (modal?.kind !== 'trainStart' || !activeRepertoireId) {
       setFsrsQueuePreviewCount(null)
       return
@@ -697,49 +518,7 @@ export function BuildMode() {
     }
   }, [modal, activeRepertoireId, trainPositions])
 
-  useEffect(() => {
-    if (!engineBuildOn || mode !== 'build') {
-      stockfishRef.current?.dispose()
-      stockfishRef.current = null
-      setPositionEval(null)
-      setPositionEvalBusy(false)
-      return
-    }
-    stockfishRef.current = new StockfishBrowserEngine()
-    return () => {
-      stockfishRef.current?.dispose()
-      stockfishRef.current = null
-    }
-  }, [engineBuildOn, mode])
-
-  useEffect(() => {
-    if (!engineBuildOn || mode !== 'build') {
-      setPositionEval(null)
-      setPositionEvalBusy(false)
-      return
-    }
-    const eng = stockfishRef.current
-    if (!eng) return
-    let cancelled = false
-    const fenAtStart = currentFen
-    // Drop stale PV immediately so render never replays an old line on a new FEN.
-    setPositionEval(null)
-    setPositionEvalBusy(true)
-    void eng
-      .analyzeFen(fenAtStart, { depth: 12, movetimeMs: 450 })
-      .then((e) => {
-        if (!cancelled) setPositionEval(e)
-      })
-      .catch(() => {
-        if (!cancelled) setPositionEval(null)
-      })
-      .finally(() => {
-        if (!cancelled) setPositionEvalBusy(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [currentFen, engineBuildOn, mode])
+  const engine = useEngine(currentFen, view === 'session' && mode === 'build' && trainReport == null)
 
   useEffect(() => {
     if (!renameTarget) return
@@ -832,14 +611,6 @@ export function BuildMode() {
     [annotationBrush, annotationTool, mode, pendingArrowFrom, showBoardAnnotations, toggleShape],
   )
 
-  useEffect(() => {
-    // Keep keyboard selection valid when variants change.
-    setSelectedChildIndex((idx) => {
-      if (children.length === 0) return 0
-      return Math.max(0, Math.min(idx, children.length - 1))
-    })
-  }, [children.length])
-
   const refreshChildren = useCallback(async (repertoireId: string, parentId: string | null) => {
     const kids = await listChildrenMoves({ repertoireId, parentId })
     setChildren(kids)
@@ -854,8 +625,6 @@ export function BuildMode() {
     if (!activeRepertoireId) return
     setCurrentNodeId(null)
     setPath([])
-    setSelectedChildIndex(0)
-    setRevealed(null)
     await refreshChildren(activeRepertoireId, null)
   }, [activeRepertoireId, refreshChildren])
 
@@ -910,8 +679,6 @@ export function BuildMode() {
         nextPath.reverse()
         setPath(nextPath)
         setCurrentNodeId(posId)
-        setSelectedChildIndex(0)
-        setRevealed(null)
         await refreshChildren(activeRepertoireId, posId)
         return
       }
@@ -930,8 +697,6 @@ export function BuildMode() {
 
         setCurrentNodeId(null)
         setPath([])
-        setSelectedChildIndex(0)
-        setRevealed(null)
         await refreshChildren(activeRepertoireId, null)
         await sleep(speedDelay.replayStart)
 
@@ -1089,6 +854,17 @@ export function BuildMode() {
     setView('session')
   }
 
+  /** Today's session of a repertoire: it starts once its moves are loaded. */
+  const reviewRepertoire = (repertoireId: string) => {
+    setActiveRepertoireId(repertoireId)
+    setReviewToStart(repertoireId)
+  }
+
+  const resumeFromList = () => {
+    setView('session')
+    void resumeTrainRun()
+  }
+
   const openCreateRepertoire = (side: Side | null) => {
     setCreateRepertoireSide(side)
     setCreateRepertoireOpen(true)
@@ -1118,370 +894,14 @@ export function BuildMode() {
     [currentNodeId, selectionTrainPositions, startTrainRun, trainPositions],
   )
 
-    const loadOpeningNameForFen = useCallback(async (fen: string): Promise<string | null> => {
-    const cached = openingNameCacheRef.current.get(fen)
-    if (cached !== undefined) return cached
-
-    const token = (import.meta.env.VITE_LICHESS_TOKEN as string | undefined | null)?.trim() ?? ''
-    if (!token) {
-      openingNameCacheRef.current.set(fen, null)
-      return null
-    }
-
-    try {
-      const url = new URL('https://explorer.lichess.ovh/lichess')
-      url.searchParams.set('fen', fen)
-      url.searchParams.set('variant', 'chess')
-      url.searchParams.set('moves', '0')
-      const res = await fetch(url.toString(), {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-      })
-      if (!res.ok) {
-        openingNameCacheRef.current.set(fen, null)
-        return null
-      }
-      const json = (await res.json()) as { opening?: { name?: string } | null }
-      const name = json.opening?.name?.trim() ?? null
-      openingNameCacheRef.current.set(fen, name)
-      return name
-    } catch {
-      openingNameCacheRef.current.set(fen, null)
-      return null
-    }
-  }, [])
-
-  const resolveUsefulPuzzleTag = useCallback(async (canonicalTag: string): Promise<string | null> => {
-    const direct = normalizeToUsefulPuzzleTag(canonicalTag)
-    if (direct) return direct
-
-    let cur = canonicalTag.trim()
-    while (cur.length > 0) {
-      const cached = usefulTagExistenceCacheRef.current.get(cur)
-      if (cached === true) return cur
-      if (cached === undefined) {
-        const exists = await doesAnyPuzzleExistForOpeningTag(cur)
-        usefulTagExistenceCacheRef.current.set(cur, exists)
-        if (exists) return cur
-      }
-      const i = cur.lastIndexOf('_')
-      if (i === -1) break
-      cur = cur.slice(0, i)
-    }
-    return null
-  }, [])
-
-  const openingTagsForSelectedVariant = useCallback(async (): Promise<string[]> => {
-    const byId = new Map<string, Move>()
-    const childrenByParent = new Map<string | null, Move[]>()
-    for (const m of allMoves) {
-      byId.set(m.id, m)
-      const k = m.parentId ?? null
-      const list = childrenByParent.get(k)
-      if (list) list.push(m)
-      else childrenByParent.set(k, [m])
-    }
-
-    const fenForPosition = (positionId: string | null): string | null => {
-      if (positionId == null) return new Chess().fen()
-      return byId.get(positionId)?.fen ?? null
-    }
-    const parentPositionId = (positionId: string | null): string | null => {
-      if (positionId == null) return null
-      return byId.get(positionId)?.parentId ?? null
-    }
-
-    const openingTagForPosition = async (positionId: string | null): Promise<string | null> => {
-      const fen = fenForPosition(positionId)
-      if (!fen) return null
-      const name = await loadOpeningNameForFen(fen)
-      if (!name) return null
-      const canonical = openingNameToCanonicalTag(name)
-      if (!canonical) return null
-      return resolveUsefulPuzzleTag(canonical)
-    }
-
-    const selectedPositionId = currentNodeId ?? null
-    const selectedTag = await openingTagForPosition(selectedPositionId)
-
-    // 1) No direct opening tag at current position -> walk up until first known tag.
-    if (!selectedTag) {
-      let cursor = parentPositionId(selectedPositionId)
-      while (cursor !== null) {
-        const t = await openingTagForPosition(cursor)
-        if (t) return [t]
-        cursor = parentPositionId(cursor)
-      }
-      const rootTag = await openingTagForPosition(null)
-      return rootTag ? [rootTag] : []
-    }
-
-    // 2) Current position has an opening tag -> descend each sub-variation and keep all useful tags encountered.
-    const out = new Set<string>()
-    const maxVisited = 120
-    let visited = 0
-
-    out.add(selectedTag)
-    const walk = async (positionId: string | null) => {
-      if (visited >= maxVisited) return
-      visited += 1
-      const kids = childrenByParent.get(positionId) ?? []
-      if (kids.length === 0) return
-
-      await Promise.all(
-        kids.map(async (k) => {
-          const tag = await openingTagForPosition(k.id)
-          // Branch stops when there is no longer a known opening tag.
-          if (!tag) return
-          out.add(tag)
-          await walk(k.id)
-        }),
-      )
-    }
-
-    await walk(selectedPositionId)
-    return [...out]
-  }, [allMoves, currentNodeId, loadOpeningNameForFen, resolveUsefulPuzzleTag])
-
-  const activatePuzzleAtIndex = useCallback(
-    (index: number, queueArg?: PuzzlePrepared[]) => {
-      const queue = queueArg ?? puzzleQueue
-      const p = queue[index]
-      if (!p) {
-        setPuzzleFen(null)
-        return false
-      }
-      setPuzzleIndex(index)
-      setPuzzleFen(p.presentedFen)
-      setPuzzleStep(0)
-      setPuzzleFeedback(null)
-      setPuzzleShowHint(false)
-      setPuzzleStartedAtMs(Date.now())
-      return true
-    },
-    [puzzleQueue],
-  )
-
-  const loadPuzzleQueue = useCallback(
-    async (options: { openingTags: string[]; difficulty?: PuzzleDifficulty }) => {
-      const difficulty = options.difficulty ?? puzzleDifficulty
-      if (options.openingTags.length === 0) {
-        setToast({ type: 'info', message: t({ en: 'No usable opening found for puzzles.', fr: 'Aucune ouverture exploitable pour les puzzles.' }) })
-        return
-      }
-      setPuzzleLoading(true)
-      try {
-        const rows = await fetchPuzzlesByOpeningTags({
-          openingTags: options.openingTags,
-          difficulty,
-          perTagLimit: 50,
-          totalLimit: 32,
-        })
-        const sideToPlay = activeRepertoire?.side === 'white' ? 'w' : 'b'
-        const allPrepared = rows
-          .map((r) => preparePuzzle(r))
-          .filter(Boolean)
-          .filter((p) => p!.playerTurn === sideToPlay) as PuzzlePrepared[]
-        const unseenPrepared = allPrepared.filter((p) => !playedPuzzleIds.has(p.id))
-        const prepared = unseenPrepared.length > 0 ? unseenPrepared : allPrepared
-        if (prepared.length === 0) {
-          setToast({ type: 'info', message: t({ en: 'No puzzle found for these criteria.', fr: 'Aucun puzzle trouvé pour ces critères.' }) })
-          return
-        }
-        setPuzzleQueue(prepared)
-        setPuzzleResultsByIndex({})
-        setPuzzleFrontierIndex(0)
-        setPuzzleDurationsMs([])
-        setPuzzleOpeningTags(options.openingTags)
-        setMode('puzzle')
-        setModal(null)
-        activatePuzzleAtIndex(0, prepared)
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e)
-        setToast({
-          type: 'error',
-          message: t(
-            {
-              en: 'Unable to load puzzles ({msg}). Check RLS/columns for puzzles_v2.',
-              fr: 'Impossible de charger les puzzles ({msg}). Vérifie RLS/colonnes de puzzles_v2.',
-            },
-            { msg },
-          ),
-        })
-      } finally {
-        setPuzzleLoading(false)
-      }
-    },
-    [activatePuzzleAtIndex, activeRepertoire?.side, playedPuzzleIds, puzzleDifficulty],
-  )
-
-  const markPuzzleAsPlayed = useCallback((puzzleId: string) => {
-    setPlayedPuzzleIds((prev) => {
-      if (prev.has(puzzleId)) return prev
-      const next = new Set(prev)
-      next.add(puzzleId)
-      persistPlayedPuzzleIds(next)
-      return next
-    })
-  }, [])
-
-  const setPuzzleResultSticky = useCallback((index: number, result: 'pass' | 'fail') => {
-    setPuzzleResultsByIndex((prev) => {
-      const existing = prev[index]
-      if (existing === 'fail') return prev
-      if (existing === result) return prev
-      return { ...prev, [index]: result }
-    })
-  }, [])
-
-  const advanceToNextPuzzle = useCallback(
-    (result: 'pass' | 'fail') => {
-      if (activePuzzle) markPuzzleAsPlayed(activePuzzle.id)
-      setPuzzleResultSticky(puzzleIndex, result)
-
-      const now = Date.now()
-      if (puzzleStartedAtMs != null) {
-        setPuzzleDurationsMs((prev) => [...prev, Math.max(0, now - puzzleStartedAtMs)])
-      }
-
-      const nextFrontier = Math.max(puzzleFrontierIndex, puzzleIndex + 1)
-      setPuzzleFrontierIndex(nextFrontier)
-      const targetIndex = puzzleIndex < puzzleFrontierIndex ? puzzleFrontierIndex : puzzleIndex + 1
-
-      window.setTimeout(() => {
-        if (!activatePuzzleAtIndex(targetIndex)) {
-          setToast({ type: 'info', message: t({ en: 'Puzzle session complete.', fr: 'Session puzzles terminée.' }) })
-          setMode('build')
-        }
-      }, 450)
-    },
-    [
-      activePuzzle,
-      activatePuzzleAtIndex,
-      markPuzzleAsPlayed,
-      puzzleFrontierIndex,
-      puzzleIndex,
-      puzzleStartedAtMs,
-      setPuzzleResultSticky,
-    ],
-  )
-
-  const onBoardMovePuzzle = useCallback(
-    async (from: Key, to: Key) => {
-      if (!activePuzzle || !puzzleFen) rejectBoardMove()
-      if (busy || boardInteractionInFlightRef.current) rejectBoardMove()
-      boardInteractionInFlightRef.current = true
-      try {
-        if (puzzleShowHint) setPuzzleShowHint(false)
-        const c = new Chess()
-        c.load(puzzleFen)
-
-        const move = c.move({ from, to, promotion: 'q' })
-        if (!move) rejectBoardMove()
-
-        const expected = activePuzzle.solutionUci[puzzleStep]
-        if (!expected) rejectBoardMove()
-        const attempted = uciFromBoardMove(from, to, move.promotion)
-        if (!areUciMovesEquivalent(expected, attempted)) {
-          if (activePuzzle) markPuzzleAsPlayed(activePuzzle.id)
-          setPuzzleResultSticky(puzzleIndex, 'fail')
-          setPuzzleFeedback('fail')
-          window.setTimeout(() => setPuzzleFeedback(null), 800)
-          rejectBoardMove()
-        }
-
-        setPuzzleFen(c.fen())
-        let nextStep = puzzleStep + 1
-        if (nextStep >= activePuzzle.solutionUci.length) {
-          setPuzzleFeedback('pass')
-          advanceToNextPuzzle('pass')
-          return
-        }
-
-        // Play engine/opponent response from puzzle line automatically.
-        const reply = activePuzzle.solutionUci[nextStep]
-        if (!reply) return
-        const replied = playUci(c, reply)
-        if (replied) {
-          setPuzzleFen(c.fen())
-          nextStep += 1
-          setPuzzleStep(nextStep)
-          if (nextStep >= activePuzzle.solutionUci.length) {
-            setPuzzleFeedback('pass')
-            advanceToNextPuzzle('pass')
-          }
-          return
-        }
-        setPuzzleStep(nextStep)
-      } finally {
-        boardInteractionInFlightRef.current = false
-      }
-    },
-    [
-      activePuzzle,
-      advanceToNextPuzzle,
-      busy,
-      markPuzzleAsPlayed,
-      puzzleFen,
-      puzzleIndex,
-      puzzleShowHint,
-      puzzleStep,
-      setPuzzleResultSticky,
-    ],
-  )
-
-  const showPuzzleSolution = useCallback(() => {
-    if (!activePuzzle) return
-    markPuzzleAsPlayed(activePuzzle.id)
-    setPuzzleResultSticky(puzzleIndex, 'fail')
-    setPuzzleShowHint(true)
-  }, [activePuzzle, markPuzzleAsPlayed, puzzleIndex, setPuzzleResultSticky])
-
-  const skipPuzzle = useCallback(() => {
-    if (!activePuzzle) return
-    advanceToNextPuzzle('fail')
-  }, [activePuzzle, advanceToNextPuzzle])
-
-  const jumpToPuzzleFromHistory = useCallback(
-    (targetIndex: number) => {
-      if (targetIndex < 0 || targetIndex >= puzzleQueue.length) return
-      activatePuzzleAtIndex(targetIndex)
-    },
-    [activatePuzzleAtIndex, puzzleQueue.length],
-  )
-
-  const reloadPuzzleQueueForDifficulty = useCallback(
-    (difficulty: PuzzleDifficulty) => {
-      setPuzzleDifficulty(difficulty)
-      if (puzzleOpeningTags.length === 0) return
-      void loadPuzzleQueue({ openingTags: puzzleOpeningTags, difficulty })
-    },
-    [loadPuzzleQueue, puzzleOpeningTags],
-  )
-
-  useEffect(() => {
-    if (modal?.kind !== 'puzzleStart') return
-    let cancelled = false
-    setPuzzleStartTagsDraft([])
-    setPuzzleLoading(true)
-
-    void (async () => {
-      try {
-        const tags = await openingTagsForSelectedVariant()
-        if (cancelled) return
-        setPuzzleStartTagsDraft(tags)
-      } finally {
-        if (!cancelled) setPuzzleLoading(false)
-      }
-    })()
-
-    return () => {
-      cancelled = true
-    }
-  }, [modal, openingTagsForSelectedVariant])
+  const puzzleScope = useMemo((): PuzzleScope | null => {
+    const withMoves = todayPlan?.repertoires.filter((rep) => rep.moveCount > 0) ?? []
+    const find = (id: string | null | undefined) => withMoves.find((rep) => rep.id === id)
+    const rep = find(puzzleChoice?.repertoireId) ?? find(activeRepertoireId) ?? withMoves[0]
+    if (!rep) return null
+    return { repertoireId: rep.id, side: rep.side, from: puzzleChoice?.repertoireId === rep.id ? puzzleChoice.from : null }
+  }, [activeRepertoireId, puzzleChoice, todayPlan])
+  const puzzles = usePuzzles({ active: view === 'puzzles', scope: puzzleScope })
 
   const truncatePathToNodeId = useCallback(
     (nodeId: string | null) => {
@@ -1500,8 +920,6 @@ export function BuildMode() {
     setPath(nextPath)
     const nextNodeId = nextPath.length ? nextPath[nextPath.length - 1]!.id : null
     setCurrentNodeId(nextNodeId)
-    setSelectedChildIndex(0)
-    setRevealed(null)
     await refreshChildren(activeRepertoireId, nextNodeId)
   }, [activeRepertoireId, path, refreshChildren])
 
@@ -1533,8 +951,6 @@ export function BuildMode() {
     nextPath.reverse()
     setPath(nextPath)
     setCurrentNodeId(move.id)
-    setSelectedChildIndex(0)
-    setRevealed(null)
     await refreshChildren(activeRepertoireId, move.id)
   }, [activeRepertoireId, movesById, refreshChildren])
 
@@ -1548,43 +964,25 @@ export function BuildMode() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (mode !== 'build') return
-      if (!activeRepertoireId) return
+      if (view !== 'session' || mode !== 'build' || trainReport != null) return
       if (busy || boardInteractionInFlightRef.current) return
-
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      if (document.querySelector('[aria-modal="true"]')) return
       const target = e.target as HTMLElement | null
-      const tag = target?.tagName?.toLowerCase()
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return
-      if (target?.isContentEditable) return
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
 
       if (e.key === 'ArrowLeft') {
         e.preventDefault()
         void goBack()
-        return
-      }
-      if (e.key === 'ArrowUp') {
-        if (children.length === 0) return
+      } else if (e.key === 'ArrowRight') {
         e.preventDefault()
-        setSelectedChildIndex((i) => (i - 1 + children.length) % children.length)
-        return
-      }
-      if (e.key === 'ArrowDown') {
-        if (children.length === 0) return
-        e.preventDefault()
-        setSelectedChildIndex((i) => (i + 1) % children.length)
-        return
-      }
-      if (e.key === 'Enter') {
-        if (children.length === 0) return
-        e.preventDefault()
-        const move = children[selectedChildIndex]
-        if (move) void selectVariant(move)
+        void goForward()
       }
     }
 
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [activeRepertoireId, busy, children, goBack, mode, selectVariant, selectedChildIndex])
+  }, [busy, goBack, goForward, mode, trainReport, view])
 
   const applyBuildMove = async (from: Key, to: Key, promotion?: string) => {
     if (!activeRepertoireId || !activeRepertoire) rejectBoardMove()
@@ -1592,7 +990,6 @@ export function BuildMode() {
     boardInteractionInFlightRef.current = true
 
     setToast(null)
-    setRevealed(null)
     setHintStep(0)
     try {
       const c = new Chess()
@@ -1657,17 +1054,10 @@ export function BuildMode() {
     await applyBuildMove(from, to, 'q')
   }
 
-  const onPlayExplorerMove = useCallback(
-    async (uci: string) => {
-      const s = uci.trim()
-      if (s.length < 4) return
-      const from = s.slice(0, 2) as Key
-      const to = s.slice(2, 4) as Key
-      const promotion = s.length >= 5 ? s.slice(4, 5) : undefined
-      await applyBuildMove(from, to, promotion)
-    },
-    [applyBuildMove],
-  )
+  const onPlayUci = (uci: string) => {
+    // A refused move leaves the board as it is; an error already shows its message.
+    applyBuildMove(uci.slice(0, 2) as Key, uci.slice(2, 4) as Key, uci[4]).catch(() => {})
+  }
 
   /** A hint or a mistake: the position counts as not known, right away. */
   const noteTrainHelp = (wrongMove: string | null) => {
@@ -1684,7 +1074,6 @@ export function BuildMode() {
     if (!isUsersTurn) rejectBoardMove()
     boardInteractionInFlightRef.current = true
 
-    setRevealed(null)
     try {
       const c = new Chess()
       c.load(currentFen)
@@ -1924,142 +1313,57 @@ export function BuildMode() {
     [allMoves, movesById, t],
   )
 
-  const onDeleteMove = useCallback(
-    async (move: Move) => {
-      if (!activeRepertoireId) return
-      if (!move.id) return
-      setModal({ kind: 'confirmDeleteMove', move })
-      return
-
-    },
-    [activeRepertoireId],
-  )
-
   const selectedMove = useMemo(() => {
     if (currentNodeId == null) return null
     return movesById.get(currentNodeId) ?? null
   }, [currentNodeId, movesById])
 
-  const trainLastMove = useMemo((): [Key, Key] | null => {
+  const boardLastMove = useMemo((): [Key, Key] | null => {
     const last = path.at(-1)
     const keys = last ? sanToMoveKeys(path.at(-2)?.fen ?? new Chess().fen(), last.notation) : null
     return keys ? [keys.from, keys.to] : null
   }, [path])
 
-  const [moveNagDraft, setMoveNagDraft] = useState('')
-  const [moveCommentDraft, setMoveCommentDraft] = useState('')
-
-  const formatNagForInline = useCallback((raw: string | undefined | null) => {
-    const s = (raw ?? '').trim()
-    if (!s) return ''
-    const tokens = s
-      .split(/\s+/)
-      .map((t) => {
-        const tt = t.trim()
-        if (!tt) return ''
-        if (tt.startsWith('$')) {
-          const n = Number(tt.slice(1))
-          if (!Number.isFinite(n)) return tt
-          switch (n) {
-            case 1:
-              return '!'
-            case 2:
-              return '?'
-            case 3:
-              return '!!'
-            case 4:
-              return '??'
-            case 5:
-              return '!?'
-            case 6:
-              return '?!'
-            case 10:
-              return '='
-            case 13:
-              return '∞'
-            case 14:
-              return '+='
-            case 15:
-              return '=+'
-            case 16:
-              return '+-'
-            case 17:
-              return '-+'
-            default:
-              return tt
-          }
-        }
-        return tt
-      })
-      .filter(Boolean)
-
-    if (tokens.length === 0) return ''
-    const glued = tokens.join('')
-    return /^(?:!|\?|!!|\?\?|!\?|\?!)+$/.test(glued) ? glued : ` ${glued}`
-  }, [])
-
-  useEffect(() => {
-    if (!selectedMove) {
-      setMoveNagDraft('')
-      setMoveCommentDraft('')
-      return
-    }
-    setMoveNagDraft(selectedMove.nag ?? '')
-    setMoveCommentDraft(selectedMove.comment ?? '')
-  }, [selectedMove])
-
-  const saveMoveMeta = useCallback(async () => {
-    if (!activeRepertoireId) return
-    if (!selectedMove?.id) return
-    setToast(null)
-    try {
-      await updateMove(selectedMove.id, {
-        nag: moveNagDraft,
-        comment: moveCommentDraft,
-      })
-      await refreshAllMoves(activeRepertoireId)
-      await refreshRepertoireOverview()
-    } catch {
-      setToast({ type: 'error', message: t({ en: 'Unable to save comment.', fr: "Impossible d'enregistrer le commentaire." }) })
-    }
-  }, [
-    activeRepertoireId,
-    moveCommentDraft,
-    moveNagDraft,
-    refreshAllMoves,
-    refreshRepertoireOverview,
-    selectedMove?.id,
-  ])
-
-  useEffect(() => {
-    if (mode !== 'build') return
-    if (!selectedMove?.id) return
-    const currentNag = selectedMove.nag ?? ''
-    const currentComment = selectedMove.comment ?? ''
-    if (moveNagDraft === currentNag && moveCommentDraft === currentComment) return
-    const timer = window.setTimeout(() => {
-      void saveMoveMeta()
-    }, 260)
-    return () => window.clearTimeout(timer)
-  }, [mode, moveCommentDraft, moveNagDraft, saveMoveMeta, selectedMove?.comment, selectedMove?.id, selectedMove?.nag])
+  const saveNote = useCallback(
+    async (moveId: string, note: MoveNoteDraft) => {
+      await updateMove(moveId, note)
+      if (activeRepertoireId) await refreshAllMoves(activeRepertoireId)
+    },
+    [activeRepertoireId, refreshAllMoves],
+  )
 
   /** The question, the correction and the summary take the whole window. */
   const inTrainSession = view === 'session' && (trainReport != null || (mode === 'train' && trainSession != null))
 
-  const page: ListView = view === 'home' ? 'home' : 'repertoires'
-  /** On a phone, Build and the puzzles keep a margin; the other screens go to the edges. */
-  const phoneMargins = device.isMobile && view === 'session' && !inTrainSession
+  const page: ListView = view === 'session' ? 'repertoires' : view
+  const navigate = (next: ListView) => {
+    setToast(null)
+    setView(next)
+  }
+  const opening = busy || replayingSequence || reviewToStart != null
+  const paused =
+    trainSession && activeRepertoire
+      ? { repertoireId: activeRepertoire.id, title: activeRepertoire.title, remaining: trainRemaining, total: trainTotal }
+      : null
+
+  const repertoireHandlers: RepertoireActionHandlers = {
+    onRename: (id) => setRenameTarget(repertoires.find((rep) => rep.id === id) ?? null),
+    onExport: (id) => void handleExportPgn(id),
+    onShare: (id) => {
+      const rep = repertoires.find((r) => r.id === id)
+      if (rep) setShareTarget({ id, title: rep.title })
+    },
+    onDelete: (id) => {
+      const repertoire = repertoires.find((rep) => rep.id === id)
+      if (repertoire) setModal({ kind: 'confirmDeleteRepertoire', repertoire })
+    },
+  }
+  const repertoireActions = useRepertoireActions(repertoireHandlers)
 
   return (
-    <div
-      className={[
-        'flex flex-1 flex-col',
-        phoneMargins ? 'gap-6 px-2 py-8 sm:px-4' : '',
-        phoneMargins && mode !== 'build' ? '' : 'web-shell',
-      ].join(' ')}
-    >
+    <div className="web-shell flex flex-1 flex-col">
       {!device.isMobile && !inTrainSession ? (
-        <AppHeader page={page} onNavigate={setView} streak={todayPlan?.streak ?? 0} />
+        <AppHeader page={page} onNavigate={navigate} streak={todayPlan?.streak ?? 0} />
       ) : null}
       {view === 'session' && trainReport ? (
         <TrainSummaryScreen
@@ -2082,7 +1386,7 @@ export function BuildMode() {
               turnColor={turnColor}
               orientation={boardOrientation}
               onMove={onBoardMoveTrain}
-              lastMove={trainLastMove}
+              lastMove={boardLastMove}
               drawableEnabled={showBoardAnnotations}
               drawableVisible
               shapes={showBoardAnnotations ? currentShapes : NO_SHAPES}
@@ -2121,1295 +1425,129 @@ export function BuildMode() {
           }}
           onOpenSettings={() => setSettingsOpen(true)}
         />
-      ) : view === 'home' ? (
-        <>
-          <TodayScreen
-            plan={todayPlan}
-            paused={
-              trainSession && activeRepertoire
-                ? {
-                    repertoireId: activeRepertoire.id,
-                    title: activeRepertoire.title,
-                    remaining: trainRemaining,
-                    total: trainTotal,
-                  }
-                : null
-            }
-            busy={busy || replayingSequence || reviewToStart != null}
-            phone={device.isMobile}
-            onReview={(id) => {
-              setActiveRepertoireId(id)
-              setReviewToStart(id)
-            }}
-            onResume={() => {
-              setView('session')
-              void resumeTrainRun()
-            }}
-            onOpen={openRepertoire}
-            onShowRepertoires={() => setView('repertoires')}
-            onCreate={openCreateRepertoire}
-            onImport={() => setImportOpen(true)}
-          />
-          {device.isMobile ? <AppTabBar page={page} onNavigate={setView} /> : null}
-        </>
-      ) : view === 'repertoires' ? (
-        device.isMobile ? (
-          <div className="flex min-h-[100svh] flex-1 flex-col overflow-x-hidden bg-[var(--bg)] text-left">
-            <header className="sticky top-0 z-[65] flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top,0px))]">
-              <span className="min-w-0 truncate text-base font-bold tracking-tight text-[var(--text-h)]">Opening Grinder</span>
-              <div className="flex shrink-0 items-center gap-1">
-                <UserProfileChrome placement="inline" />
-                <button
-                  type="button"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--social-bg)] text-sm font-bold text-[var(--text-h)] transition-colors hover:bg-[var(--code-bg)] active:scale-95"
-                  onClick={() => setHomeHelpOpen(true)}
-                  aria-label={t({ en: 'About the app', fr: "À propos de l'application" })}
-                >
-                  ?
-                </button>
-              </div>
-            </header>
-            <div className="flex-1 overflow-y-auto px-3 pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] pt-4">
-              <section className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="m-0 min-w-0 flex-1 text-2xl font-bold tracking-tight text-[var(--text-h)] sm:text-4xl">
-                    {t({ en: 'Active Repertoires', fr: 'Répertoires actifs' })}
-                  </h2>
-                  <button
-                    type="button"
-                    className="counter mb-0 shrink-0 whitespace-nowrap rounded-full bg-[var(--primary)] px-3 py-1.5 text-xs font-semibold text-white"
-                    onClick={() => setHomeAddRepertoireOpen(true)}
-                  >
-                    {t({ en: 'Add a repertoire', fr: 'Ajouter un répertoire' })}
-                  </button>
-                </div>
-                <div
-                  className="app-filter"
-                  role="group"
-                  aria-label={t({ en: 'Filter repertoires by color', fr: 'Filtrer les répertoires par couleur' })}
-                >
-                  {(
-                    [
-                      ['all', t({ en: 'All', fr: 'Tous' })],
-                      ['white', t({ en: 'Whites', fr: 'Blancs' })],
-                      ['black', t({ en: 'Blacks', fr: 'Noirs' })],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={mobileHomeSideTab === id}
-                      onClick={() => setMobileHomeSideTab(id)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                  {mobileHomeRepertoireList.map((rep) => (
-                  <div
-                    key={rep.id}
-                    className="web-dashboard-card rounded-[22px] bg-[var(--social-bg)] text-left"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => openRepertoire(rep.id)}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Enter' && e.key !== ' ') return
-                      e.preventDefault()
-                      openRepertoire(rep.id)
-                    }}
-                  >
-                    <div className="mb-4 flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <div className="min-w-0 whitespace-normal text-[24px] font-bold leading-tight tracking-tight break-words text-[var(--text-h)]">
-                            {rep.title}
-                          </div>
-                          <span
-                            className={[
-                              'inline-flex rounded-md px-2 py-1 text-[11px] font-semibold leading-none',
-                              rep.side === 'white' ? 'border border-neutral-300 bg-white text-black' : 'bg-black text-white',
-                            ].join(' ')}
-                          >
-                            {rep.side === 'white' ? t({ en: 'White', fr: 'Blanc' }) : t({ en: 'Black', fr: 'Noir' })}
-                          </span>
-                        </div>
-                        {rep.description ? (
-                          <div className="mt-0.5 text-[11px] italic break-words text-[var(--text)] opacity-75">{rep.description}</div>
-                        ) : null}
-                      </div>
-                      <div className="rounded-xl bg-[#f2f4f8] px-3 py-1.5 text-sm font-bold text-[var(--primary)]">
-                        {repertoireMastery[rep.id] ?? 0}%
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 text-[12px]">
-                      <div className="p-1">
-                        <RepertoirePreviewBoard
-                          fen={repertoireMainLineFens[rep.id] ?? new Chess().fen()}
-                          orientation={rep.side}
-                          sizeClassName="h-[74px] w-[74px]"
-                        />
-                      </div>
-                      <div className="space-y-1 px-1 py-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span>{t({ en: 'Max depth', fr: 'Profondeur max' })}</span>
-                          <strong>{repertoireMaxDepth[rep.id] ?? 0}</strong>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span>{t({ en: 'Positions', fr: 'Positions' })}</span>
-                          <strong>{repertoireCounts[rep.id] ?? 0}</strong>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-3 text-[11px]">
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text)] opacity-70 hover:bg-[var(--accent-bg)] hover:text-[var(--accent)] hover:opacity-100"
-                          title={t({ en: 'Rename', fr: 'Renommer' })}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setRenameTarget(rep)
-                          }}
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text)] opacity-70 hover:bg-red-500/15 hover:text-red-600 hover:opacity-100 dark:hover:text-red-400"
-                          title={t({ en: 'Delete repertoire', fr: 'Supprimer le répertoire' })}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setModal({ kind: 'confirmDeleteRepertoire', repertoire: rep })
-                          }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text)] opacity-70 hover:bg-[var(--accent-bg)] hover:text-[var(--accent)] hover:opacity-100"
-                          title={t({ en: 'Download PGN', fr: 'Télécharger PGN' })}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void handleExportPgn(rep.id)
-                          }}
-                        >
-                          <Download className="h-3.5 w-3.5" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text)] opacity-70 hover:bg-[var(--accent-bg)] hover:text-[var(--accent)] hover:opacity-100"
-                          title={t({ en: 'Share', fr: 'Partager' })}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setShareTarget({ id: rep.id, title: rep.title })
-                          }}
-                        >
-                          <Share2 className="h-3.5 w-3.5" aria-hidden />
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="opacity-70">
-                          {t({ en: 'Last train:', fr: 'Dernier entraînement :' })} {formatLastTrainLabel(rep.lastTrainDayKey, t)}
-                        </span>
-                        <span className="rounded-lg bg-[#ffe7dc] px-2 py-1 font-semibold text-[#8d3c1a]">
-                          {t({ en: '{count} due', fr: '{count} à revoir' }, { count: repertoireDueCounts[rep.id] ?? 0 })}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-            </div>
-            <AppTabBar page={page} onNavigate={setView} />
-          </div>
-        ) : (
-          <div className="app-page text-left">
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="m-0 text-4xl font-bold tracking-tight text-[var(--text-h)]">
-                  {t({ en: 'Active Repertoires', fr: 'Répertoires actifs' })}
-                </h2>
-                <div className="flex flex-nowrap items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    className="rounded-full bg-[var(--primary)] px-4 py-1.5 text-xs font-semibold whitespace-nowrap text-white"
-                    onClick={() => openCreateRepertoire(null)}
-                  >
-                    {t({ en: 'Create repertoire', fr: 'Créer un répertoire' })}
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded-full bg-[var(--primary)] px-4 py-1.5 text-xs font-semibold whitespace-nowrap text-white"
-                    onClick={() => setImportOpen(true)}
-                  >
-                    {t({ en: 'Import repertoire', fr: 'Importer un répertoire' })}
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded-full bg-[var(--primary)] px-4 py-1.5 text-xs font-semibold whitespace-nowrap text-white"
-                    onClick={() =>
-                      setToast({
-                        type: 'info',
-                        message: t({
-                          en: 'Repertoire explorer panel is coming next.',
-                          fr: 'Le panneau exploration des répertoires arrive ensuite.',
-                        }),
-                      })
-                    }
-                  >
-                    {t({ en: 'Explore repertoires', fr: 'Explorer les répertoires' })}
-                  </button>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                {[...whiteRepertoires, ...blackRepertoires].map((rep) => (
-                  <div
-                    key={rep.id}
-                    className="web-dashboard-card rounded-[22px] bg-[var(--social-bg)] text-left"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => openRepertoire(rep.id)}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Enter' && e.key !== ' ') return
-                      e.preventDefault()
-                      openRepertoire(rep.id)
-                    }}
-                  >
-                    <div className="mb-4 flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <div className="min-w-0 whitespace-normal text-[24px] font-bold leading-tight tracking-tight break-words text-[var(--text-h)]">
-                            {rep.title}
-                          </div>
-                          <span
-                            className={[
-                              'inline-flex rounded-md px-2 py-1 text-[11px] font-semibold leading-none',
-                              rep.side === 'white' ? 'border border-neutral-300 bg-white text-black' : 'bg-black text-white',
-                            ].join(' ')}
-                          >
-                            {rep.side === 'white' ? t({ en: 'White', fr: 'Blanc' }) : t({ en: 'Black', fr: 'Noir' })}
-                          </span>
-                        </div>
-                        {rep.description ? (
-                          <div className="mt-0.5 text-[11px] italic break-words text-[var(--text)] opacity-75">{rep.description}</div>
-                        ) : null}
-                      </div>
-                      <div className="rounded-xl bg-[#f2f4f8] px-3 py-1.5 text-sm font-bold text-[var(--primary)]">
-                        {repertoireMastery[rep.id] ?? 0}%
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 text-[12px]">
-                      <div className="p-1">
-                        <RepertoirePreviewBoard
-                          fen={repertoireMainLineFens[rep.id] ?? new Chess().fen()}
-                          orientation={rep.side}
-                          sizeClassName="h-[74px] w-[74px]"
-                        />
-                      </div>
-                      <div className="space-y-1 px-1 py-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span>{t({ en: 'Max depth', fr: 'Profondeur max' })}</span>
-                          <strong>{repertoireMaxDepth[rep.id] ?? 0}</strong>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span>{t({ en: 'Positions', fr: 'Positions' })}</span>
-                          <strong>{repertoireCounts[rep.id] ?? 0}</strong>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-3 text-[11px]">
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text)] opacity-70 hover:bg-[var(--accent-bg)] hover:text-[var(--accent)] hover:opacity-100"
-                          title={t({ en: 'Rename', fr: 'Renommer' })}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setRenameTarget(rep)
-                          }}
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text)] opacity-70 hover:bg-red-500/15 hover:text-red-600 hover:opacity-100 dark:hover:text-red-400"
-                          title={t({ en: 'Delete repertoire', fr: 'Supprimer le répertoire' })}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setModal({ kind: 'confirmDeleteRepertoire', repertoire: rep })
-                          }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text)] opacity-70 hover:bg-[var(--accent-bg)] hover:text-[var(--accent)] hover:opacity-100"
-                          title={t({ en: 'Download PGN', fr: 'Télécharger PGN' })}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void handleExportPgn(rep.id)
-                          }}
-                        >
-                          <Download className="h-3.5 w-3.5" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text)] opacity-70 hover:bg-[var(--accent-bg)] hover:text-[var(--accent)] hover:opacity-100"
-                          title={t({ en: 'Share', fr: 'Partager' })}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setShareTarget({ id: rep.id, title: rep.title })
-                          }}
-                        >
-                          <Share2 className="h-3.5 w-3.5" aria-hidden />
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="opacity-70">
-                          {t({ en: 'Last train:', fr: 'Dernier entraînement :' })} {formatLastTrainLabel(rep.lastTrainDayKey, t)}
-                        </span>
-                        <span className="rounded-lg bg-[#ffe7dc] px-2 py-1 font-semibold text-[#8d3c1a]">
-                          {t({ en: '{count} due', fr: '{count} à revoir' }, { count: repertoireDueCounts[rep.id] ?? 0 })}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          </div>
-        )
       ) : (
-        <div className={device.isMobile ? 'contents' : 'app-page'}>
-          {device.isMobile && mode === 'build' ? (
-            <div className="mx-auto flex h-[calc(100svh-6rem)] w-full max-w-none flex-col">
-              <section className="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-3 shadow-[var(--shadow)]">
-                <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
-                  <button
-                    type="button"
-                    className="counter mb-0 inline-flex h-8 w-8 items-center justify-center !p-0"
-                    aria-label={t({ en: 'Back', fr: 'Retour' })}
-                    onClick={() => setView(lastListViewRef.current)}
-                  >
-                    <ChevronLeft className="h-4 w-4" strokeWidth={2.25} aria-hidden />
-                  </button>
-                  <div className="truncate text-center text-xs font-semibold uppercase tracking-wide text-[var(--text-h)] opacity-70">
-                    {activeRepertoire?.title ?? '—'}
-                  </div>
-                  <div className="flex items-center justify-end gap-1">
-                    <button
-                      type="button"
-                      className={[
-                        'counter mb-0 inline-flex h-8 w-8 items-center justify-center !p-0',
-                        annotationBrush === 'red'
-                          ? 'text-red-600'
-                          : annotationBrush === 'blue'
-                            ? 'text-blue-600'
-                            : 'text-emerald-600',
-                      ].join(' ')}
-                      onClick={() =>
-                        setAnnotationBrush((prev) => {
-                          const i = ANNOTATION_BRUSH_CYCLE.indexOf(prev as (typeof ANNOTATION_BRUSH_CYCLE)[number])
-                          return ANNOTATION_BRUSH_CYCLE[i === -1 ? 0 : (i + 1) % ANNOTATION_BRUSH_CYCLE.length]
-                        })
-                      }
-                      title={t({
-                        en: 'Annotation color: click to cycle Green -> Red -> Blue.',
-                        fr: "Couleur d'annotation : clique pour alterner Vert -> Rouge -> Bleu.",
-                      })}
-                    >
-                      <Circle className="h-4 w-4" fill="currentColor" strokeWidth={1.6} aria-hidden />
-                    </button>
-                    <button
-                      type="button"
-                      className={[
-                        'counter mb-0 inline-flex h-8 w-8 items-center justify-center !p-0',
-                        annotationTool === 'arrow'
-                          ? 'border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--accent)] ring-2 ring-[var(--accent-border)]'
-                          : '',
-                      ].join(' ')}
-                      aria-pressed={annotationTool === 'arrow'}
-                      onClick={() => setAnnotationTool((tool) => (tool === 'arrow' ? 'none' : 'arrow'))}
-                      title={t({
-                        en: 'Arrow tool: click source then destination square. Click again to disable.',
-                        fr: 'Outil flèche : clique la case de départ puis la case d’arrivée. Reclique pour désactiver.',
-                      })}
-                    >
-                      <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden />
-                    </button>
-                    <button
-                      type="button"
-                      className={[
-                        'counter mb-0 inline-flex h-8 w-8 items-center justify-center !p-0',
-                        annotationTool === 'circle'
-                          ? 'border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--accent)] ring-2 ring-[var(--accent-border)]'
-                          : '',
-                      ].join(' ')}
-                      aria-pressed={annotationTool === 'circle'}
-                      onClick={() => setAnnotationTool((tool) => (tool === 'circle' ? 'none' : 'circle'))}
-                      title={t({
-                        en: 'Circle tool: click a square to toggle a circle. Click again to disable.',
-                        fr: 'Outil cercle : clique une case pour ajouter/enlever un cercle. Reclique pour désactiver.',
-                      })}
-                    >
-                      <Circle className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden />
-                    </button>
-                  </div>
-                </div>
-                {mobileBuildTab !== 'settings' ? (
-                  <>
-                    <div className="mt-2 w-full">
-                      <Board
-                        fen={currentFen}
-                        dests={isAnnotating ? new Map<Key, Key[]>() : boardDests}
-                        turnColor={turnColor}
-                        orientation={boardOrientation}
-                        onMove={isAnnotating ? undefined : onBoardMoveBuild}
-                        lastMove={undefined}
-                        selectedSquare={annotationTool === 'arrow' ? pendingArrowFrom : null}
-                        drawableEnabled={showBoardAnnotations}
-                        drawableVisible={showBoardAnnotations}
-                        shapes={currentShapes}
-                        annotationAutoShapes={annotationPreviewAutoShapes}
-                        onShapesChange={(next) => {
-                          setShapesByFen((prev) => ({ ...prev, [currentFen]: next }))
-                        }}
-                        annotationMode={isAnnotating}
-                        annotateVariant={isAnnotating ? (annotationTool === 'arrow' ? 'arrow' : 'circle') : null}
-                        onAnnotateStart={onAnnotateStart}
-                        onAnnotateMove={onAnnotateMove}
-                        onAnnotateEnd={onAnnotateEnd}
-                        touchMoveMode
-                      />
-                    </div>
-                    <div className="mt-2 flex items-center justify-center gap-1">
-                      <button
-                        type="button"
-                        className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                        title={t({ en: 'Go to start', fr: 'Revenir au début' })}
-                        onClick={() => void goToRoot()}
-                      >
-                        «
-                      </button>
-                      <button
-                        type="button"
-                        className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                        title={t({ en: 'Previous move', fr: 'Coup précédent' })}
-                        onClick={() => void goBack()}
-                      >
-                        ‹
-                      </button>
-                      <button
-                        type="button"
-                        className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                        title={t({ en: 'Next move', fr: 'Coup suivant' })}
-                        onClick={() => void goForward()}
-                      >
-                        ›
-                      </button>
-                      <button
-                        type="button"
-                        className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                        title={t({ en: 'Go to end', fr: 'Aller à la fin' })}
-                        onClick={() => void goToEnd()}
-                      >
-                        »
-                      </button>
-                    </div>
-                  </>
-                ) : null}
-                <SyncErrorNotice />
-              </section>
-
-              <section className="mt-3 flex-1 overflow-y-auto pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))]">
-                {mobileBuildTab === 'tree' ? (
-                  <MoveTreeView
-                    forest={forest}
-                    pathIds={pathToIdSet(path)}
-                    onSelectMove={selectVariant}
-                    onDeleteMove={onDeleteMove}
-                    onPromoteVariant={onPromoteVariant}
-                    onMakeMainLine={onMakeMainLine}
-                    onCopyVariantPgn={onCopyVariantPgn}
-                  />
-                ) : null}
-
-                {mobileBuildTab === 'explorer' ? (
-                  <div className="rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-3 shadow-[var(--shadow)]">
-                    <OpeningExplorer
-                      fen={currentFen}
-                      collapsed={openingExplorerCollapsed}
-                      onToggleCollapsed={() => setOpeningExplorerCollapsed((v) => !v)}
-                      onPlayMove={(uci) => void onPlayExplorerMove(uci)}
-                      stockfishActive={engineBuildOn}
-                      stockfishEvaluateFen={engineBuildOn ? stockfishEvaluateFen : undefined}
-                      onToggleStockfish={() => setEngineBuildOn((v) => !v)}
-                    />
-                  </div>
-                ) : null}
-
-                {mobileBuildTab === 'train' ? (
-                  <div className="rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-3 shadow-[var(--shadow)]">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        className="mb-0 inline-flex h-9 items-center rounded-md bg-[var(--primary)] px-3 text-sm font-semibold text-white"
-                        onClick={() => {
-                          if (!activeRepertoireId) return
-                          setModal({
-                            kind: 'trainStart',
-                            fullCount: trainPositions.length,
-                            selectionCount: selectionTrainPositions.length,
-                            hasSelection: currentNodeId != null,
-                          })
-                        }}
-                        disabled={!activeRepertoireId}
-                      >
-                        Train
-                      </button>
-                      <button
-                        type="button"
-                        className="mb-0 inline-flex h-9 items-center rounded-md bg-[var(--accent-bg)] px-3 text-sm font-semibold text-[var(--accent)]"
-                        onClick={() =>
-                          setModal({
-                            kind: 'puzzleStart',
-                            hasSelection: currentNodeId != null,
-                          })
-                        }
-                        disabled={!activeRepertoireId || trainPositions.length === 0}
-                        title={t({ en: 'Puzzles linked to repertoire', fr: 'Puzzles liés au répertoire' })}
-                      >
-                        Puzzles
-                      </button>
-                    </div>
-                    {activeRepertoireId && trainRunSuspended ? (
-                      <div className={`mt-3 ${TRAIN_IN_PROGRESS_CALLOUT_CLASS}`}>
-                        <div className="text-xs font-medium opacity-80">{t({ en: 'Training paused', fr: 'Entraînement en pause' })}</div>
-                        <div className="mt-2 text-xs opacity-75">
-                          {t(
-                            {
-                              en: 'Passed: {passed}/{total} · Remaining: {remaining} · Fails: {failed}',
-                              fr: 'Passées: {passed} / {total} · Restantes: {remaining} · Échecs: {failed}',
-                            },
-                            { passed: trainPassed, total: trainTotal, remaining: trainRemaining, failed: trainFailed },
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          className="counter mt-3 w-full"
-                          disabled={busy || replayingSequence}
-                          onClick={() => {
-                            setView('session')
-                            void resumeTrainRun()
-                          }}
-                        >
-                          {t({ en: 'Resume training', fr: "Reprendre l'entraînement" })}
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {mobileBuildTab === 'settings' ? (
-                  <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-3 shadow-[var(--shadow)]">
-                    <div className="text-xs font-semibold uppercase tracking-wide text-[var(--text-h)] opacity-70">
-                      {t({ en: 'Board settings', fr: "Paramètres de l'échiquier" })}
-                    </div>
-                    <SettingsPanelBody
-                      fen={currentFen}
-                      flipBoard={flipBoard}
-                      showDests={showDests}
-                      showBoardAnnotations={showBoardAnnotations}
-                      showAnnotationsToggle
-                      animationSpeed={playbackSettings.animationSpeed}
-                      replayMoves={playbackSettings.replayMoves}
-                      soundOn={playbackSettings.soundOn}
-                      notificationsEnabled={activeRepertoire?.notificationsEnabled === true}
-                      notificationsSupported={notificationsSupported}
-                      onCopyFen={() => void navigator.clipboard.writeText(currentFen)}
-                      onToggleFlip={() => setFlipBoard((v) => !v)}
-                      onToggleDests={() => setShowDests((v) => !v)}
-                      onToggleAnnotations={() => setShowBoardAnnotations((v) => !v)}
-                      onChangeAnimationSpeed={(animationSpeed) => setPlaybackSettings((prev) => ({ ...prev, animationSpeed }))}
-                      onToggleReplayMoves={() => setPlaybackSettings((prev) => ({ ...prev, replayMoves: !prev.replayMoves }))}
-                      onToggleSound={() => setPlaybackSettings((prev) => ({ ...prev, soundOn: !prev.soundOn }))}
-                      onToggleNotifications={toggleRepertoireNotifications}
-                    />
-                  </div>
-                ) : null}
-              </section>
-
-              <nav
-                className="fixed bottom-0 left-0 right-0 z-[70] grid grid-cols-4 border-t border-[var(--border)] bg-[var(--bg)] pb-[env(safe-area-inset-bottom,0px)]"
-                role="tablist"
-                aria-label={t({ en: 'Build mobile tabs', fr: 'Onglets build mobile' })}
-              >
-                {(
-                  [
-                    ['tree', t({ en: 'Tree', fr: 'Arbre' }), GitBranch] as const,
-                    ['explorer', t({ en: 'Explorer', fr: 'Explorer' }), Compass] as const,
-                    ['train', t({ en: 'Train', fr: 'Train' }), Flame] as const,
-                    ['settings', t({ en: 'Settings', fr: 'Paramètres' }), Settings] as const,
-                  ] as const
-                ).map(([id, label, Icon]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={mobileBuildTab === id}
-                    className={[
-                      'flex h-[3.25rem] flex-col items-center justify-center gap-0.5 text-[10px] font-medium leading-tight transition-colors',
-                      mobileBuildTab === id
-                        ? 'text-[var(--accent)]'
-                        : 'text-[var(--text)] opacity-80',
-                    ].join(' ')}
-                    onClick={() => setMobileBuildTab(id)}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0 opacity-90" strokeWidth={2} aria-hidden />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </nav>
-            </div>
-          ) : mode === 'puzzle' ? (
-          <div className={['mx-auto w-full', device.isMobile ? 'max-w-none px-0' : 'max-w-[420px]'].join(' ')}>
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-2.5 shadow-[var(--shadow)] sm:p-3">
-              <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-medium text-[var(--text-h)]">
-                    {activeRepertoire?.title ?? '—'} · {t({ en: 'Puzzles', fr: 'Puzzles' })}
-                  </div>
-                  <div className="mt-0.5 text-[10px] opacity-80">
-                    {activePuzzle
-                      ? t({ en: 'Puzzle {index}/{total} · ELO {elo}', fr: 'Puzzle {index}/{total} · ELO {elo}' }, { index: puzzleIndex + 1, total: puzzleQueue.length, elo: activePuzzle.rating })
-                      : t({ en: 'No active puzzle', fr: 'Aucun puzzle actif' })}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <button type="button" className="train-accent-btn" onClick={() => setView('home')}>
-                    Home
-                  </button>
-                  <button type="button" className="train-accent-btn" onClick={() => setMode('build')}>
-                    Build
-                  </button>
-                  <button
-                    type="button"
-                    className="train-accent-btn train-accent-btn--icon inline-flex items-center justify-center"
-                    aria-label={t({ en: 'Board settings', fr: "Paramètres de l'échiquier" })}
-                    title={t({ en: 'Settings', fr: 'Paramètres' })}
-                    onClick={() => setSettingsOpen(true)}
-                  >
-                    <Settings className="h-[12.375px] w-[12.375px]" strokeWidth={2} aria-hidden />
-                  </button>
-                </div>
-              </div>
-
-              <Board
-                fen={puzzleFen ?? new Chess().fen()}
-                dests={puzzleDests}
-                showDests={showDests}
-                turnColor={puzzleTurnColor ?? 'white'}
-                orientation={boardOrientation}
-                onMove={onBoardMovePuzzle}
-                lastMove={undefined}
-                selectedSquare={null}
-                drawableEnabled
-                drawableVisible
-                shapes={[]}
-                annotationAutoShapes={puzzleHintShape}
-                onShapesChange={() => {
-                  /* no-op in puzzle mode */
-                }}
-                annotationMode={false}
-                touchMoveMode={device.isMobile}
-              />
-
-              <PuzzleSessionTimer startedAtMs={puzzleStartedAtMs} averageMs={puzzleAverageMs} />
-
-              <div className="mt-2 flex items-center gap-1 text-[11px]">
-                {(['easy', 'medium', 'hard'] as const).map((level) => (
-                  <button
-                    key={level}
-                    type="button"
-                    className={[
-                      'train-accent-btn',
-                      puzzleDifficulty === level ? 'ring-1 ring-[var(--accent)]' : '',
-                    ].join(' ')}
-                    disabled={puzzleLoading}
-                    onClick={() => reloadPuzzleQueueForDifficulty(level)}
-                  >
-                    {level === 'easy' ? t({ en: 'Easy', fr: 'Facile' }) : level === 'medium' ? t({ en: 'Medium', fr: 'Moyen' }) : t({ en: 'Hard', fr: 'Difficile' })}
-                  </button>
-                ))}
-              </div>
-
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className="train-accent-btn inline-flex items-center gap-1"
-                  onClick={skipPuzzle}
-                  disabled={!activePuzzle}
-                >
-                  <SkipForward className="h-3 w-3" aria-hidden />
-                  {t({ en: 'Next puzzle', fr: 'Puzzle suivant' })}
-                </button>
-                <button
-                  type="button"
-                  className="train-accent-btn inline-flex items-center gap-1"
-                  onClick={showPuzzleSolution}
-                  disabled={!activePuzzle}
-                >
-                  <Eye className="h-3 w-3" aria-hidden />
-                  {t({ en: 'Show move', fr: 'Montrer le coup' })}
-                </button>
-              </div>
-
-              <div className="mt-2 flex flex-wrap items-center gap-1">
-                {puzzleResultEntries.length === 0 ? (
-                  <span className="text-[10px] opacity-70">{t({ en: 'Session in progress…', fr: 'Session en cours…' })}</span>
-                ) : (
-                  puzzleResultEntries.map((entry, i) => (
-                    <button
-                      type="button"
-                      key={`${entry.puzzleIndex}-${entry.result}-${i}`}
-                      className={[
-                        'inline-flex h-5 w-5 items-center justify-center rounded-full border text-[10px] transition-opacity hover:opacity-90',
-                        entry.result === 'pass'
-                          ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600'
-                          : 'border-red-500/50 bg-red-500/10 text-red-600',
-                      ].join(' ')}
-                      title={t(
-                        {
-                          en: '{result} · Jump to puzzle #{index}',
-                          fr: '{result} · Revenir au puzzle #{index}',
-                        },
-                        {
-                          result: entry.result === 'pass' ? t({ en: 'Passed', fr: 'Réussi' }) : t({ en: 'Failed', fr: 'Raté' }),
-                          index: entry.puzzleIndex + 1,
-                        },
-                      )}
-                      onClick={() => jumpToPuzzleFromHistory(entry.puzzleIndex)}
-                    >
-                      {entry.result === 'pass' ? (
-                        <Check className="h-3 w-3" aria-hidden />
-                      ) : (
-                        <X className="h-3 w-3" aria-hidden />
-                      )}
-                    </button>
-                  ))
-                )}
-                {puzzleFeedback ? (
-                  <span
-                    className={[
-                      'ml-2 rounded px-1.5 py-0.5 text-[10px] font-medium',
-                      puzzleFeedback === 'pass' ? 'bg-emerald-500/15 text-emerald-600' : 'bg-red-500/15 text-red-600',
-                    ].join(' ')}
-                  >
-                    {puzzleFeedback === 'pass' ? 'Correct' : 'Incorrect'}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="mt-2 text-left text-[10px] opacity-80">
-                {t({ en: 'Target openings', fr: 'Ouvertures ciblées' })}: {puzzleOpeningTags.slice(0, 5).join(', ') || '—'}
-                {puzzleOpeningTags.length > 5 ? ` +${puzzleOpeningTags.length - 5}` : ''}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div
-            className={[
-              'w-full gap-4',
-              device.isMobile && mode === 'build'
-                ? 'flex flex-col pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))]'
-                : !device.isMobile && mode === 'build'
-                  ? 'grid grid-cols-[30%_50%_20%] pr-[30px]'
-                  : 'grid grid-cols-1 lg:grid-cols-[340px_1fr]',
-            ].join(' ')}
-          >
-            <aside
-              className={[
-                'rounded-xl border border-[var(--border)] bg-[var(--social-bg)] shadow-[var(--shadow)]',
-                device.isMobile ? 'p-2 sm:p-4' : 'p-4',
-                device.isMobile && mode === 'build' && mobileBuildTab !== 'tree' ? 'hidden' : '',
-              ].join(' ')}
-            >
-              {!device.isMobile && mode === 'build' ? (
-                <div className="mb-3">
-                  <div className="mb-1 text-xs font-semibold uppercase tracking-wide opacity-70">
-                    {t({ en: 'Current repertoire', fr: 'Répertoire actif' })}
-                  </div>
-                  <select
-                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-sm text-[var(--text-h)]"
-                    value={activeRepertoireId ?? ''}
-                    onChange={(e) => {
-                      const nextId = e.target.value
-                      if (!nextId) return
-                      setActiveRepertoireId(nextId)
-                      setMode('build')
-                    }}
-                  >
-                    {repertoires.map((rep) => (
-                      <option key={rep.id} value={rep.id}>
-                        {rep.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : null}
-              <div className="flex items-center justify-start gap-3">
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    className="mb-0 inline-flex h-9 items-center rounded-md bg-[var(--primary)] px-3 text-sm font-semibold text-white"
-                    onClick={() => {
-                      if (!activeRepertoireId) return
-                      setModal({
-                        kind: 'trainStart',
-                        fullCount: trainPositions.length,
-                        selectionCount: selectionTrainPositions.length,
-                        hasSelection: currentNodeId != null,
-                      })
-                    }}
-                    disabled={!activeRepertoireId}
-                  >
-                    Train
-                  </button>
-                  <button
-                    type="button"
-                    className="mb-0 inline-flex h-9 items-center rounded-md bg-[var(--accent-bg)] px-3 text-sm font-semibold text-[var(--accent)]"
-                    onClick={() =>
-                      setModal({
-                        kind: 'puzzleStart',
-                        hasSelection: currentNodeId != null,
-                      })
-                    }
-                    disabled={!activeRepertoireId || trainPositions.length === 0}
-                    title={t({ en: 'Puzzles linked to repertoire', fr: 'Puzzles liés au répertoire' })}
-                  >
-                    Puzzles
-                  </button>
-                </div>
-              </div>
-
-              {trainRunSuspended ? (
-                <div className={`mt-4 ${TRAIN_IN_PROGRESS_CALLOUT_CLASS}`}>
-                  <div className="text-xs font-medium opacity-80">{t({ en: 'Training paused', fr: 'Entraînement en pause' })}</div>
-                  <div className="mt-2 text-xs opacity-75">
-                    {t(
-                      { en: 'Passed: {passed}/{total} · Remaining: {remaining} · Fails: {failed}', fr: 'Passées: {passed} / {total} · Restantes: {remaining} · Échecs: {failed}' },
-                      { passed: trainPassed, total: trainTotal, remaining: trainRemaining, failed: trainFailed },
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className="counter mt-3 w-full"
-                    disabled={busy || replayingSequence}
-                    onClick={() => void resumeTrainRun()}
-                  >
-                    {t({ en: 'Resume training', fr: "Reprendre l'entraînement" })}
-                  </button>
-                </div>
-              ) : null}
-
-              <div className="mt-4">
-                <MoveTreeView
-                  forest={forest}
-                  pathIds={pathToIdSet(path)}
-                  onSelectMove={selectVariant}
-                  onDeleteMove={onDeleteMove}
-                  onPromoteVariant={onPromoteVariant}
-                  onMakeMainLine={onMakeMainLine}
-                  onCopyVariantPgn={onCopyVariantPgn}
-                />
-              </div>
-
-              {mode === 'build' && selectedMove ? (
-                <div className="mt-4 rounded-md border border-[var(--border)] bg-[var(--bg)] p-3 text-left text-sm">
-                  <div className="text-sm text-[var(--text-h)]">
-                    {t({ en: 'Move:', fr: 'Coup :' })}{' '}
-                    <span className="font-mono font-bold text-[var(--text-h)]">
-                      {selectedMove.notation}
-                      {formatNagForInline(moveNagDraft || selectedMove.nag)}
-                    </span>
-                  </div>
-
-                  <label className="mt-0.5 block text-xs font-medium text-[var(--text-h)]" htmlFor="nagSelect">
-                    {t({ en: 'PGN annotation', fr: 'Annotation PGN' })}
-                  </label>
-                  <div className="mt-0.5 flex flex-nowrap gap-0.5 overflow-x-auto">
-                    {['', '!', '?', '!!', '??', '!?', '?!', '=', '+/=', '=/+', '+-', '-+', '∞'].map((nag) => (
-                      <button
-                        key={nag || 'none'}
-                        type="button"
-                        className={[
-                          'counter min-w-[20px] !px-0.5 !py-0 text-[6px] leading-none',
-                          moveNagDraft === nag ? 'border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--accent)]' : '',
-                        ].join(' ')}
-                        disabled={busy}
-                        onClick={() => setMoveNagDraft(nag)}
-                        title={nag || t({ en: 'No annotation', fr: 'Aucune annotation' })}
-                      >
-                        {nag || '∅'}
-                      </button>
-                    ))}
-                  </div>
-
-                  <label
-                    className="mt-1 block text-sm font-medium text-[var(--text-h)]"
-                    htmlFor="commentInput"
-                  >
-                    {t({ en: 'Comment', fr: 'Commentaire' })}
-                  </label>
-                  <textarea
-                    id="commentInput"
-                    className="mt-1 w-full resize-none rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-                    rows={3}
-                    value={moveCommentDraft}
-                    onChange={(e) => setMoveCommentDraft(e.target.value)}
-                    disabled={busy}
-                  />
-
-                </div>
-              ) : null}
-
-              {toast && (
-                <div
-                  className="mt-4 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm"
-                  role="status"
-                >
-                  <span className="font-medium">{toast.type === 'error' ? 'Erreur' : 'Info'}</span>
-                  <span className="ml-2">{toast.message}</span>
-                </div>
-              )}
-            </aside>
-
-            <main
-              className={[
-                'rounded-xl border border-[var(--border)] bg-[var(--social-bg)] shadow-[var(--shadow)]',
-                device.isMobile ? 'p-2 sm:p-4' : 'p-4',
-                device.isMobile && mode === 'build' && mobileBuildTab === 'settings' ? 'hidden' : '',
-              ].join(' ')}
-            >
-              <div
-                className={[
-                  'w-full',
-                  device.isMobile ? 'max-w-none' : 'mx-auto max-w-[80%]',
-                ].join(' ')}
-              >
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
-                    {t({ en: 'Board workspace', fr: "Espace échiquier" })}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-4">
-                    {!device.isMobile && mode === 'build' ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          className={[
-                            'counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0 transition-transform active:scale-90',
-                          ].join(' ')}
-                          style={{
-                            color:
-                              annotationBrush === 'red'
-                                ? '#dc2626'
-                                : annotationBrush === 'blue'
-                                  ? '#2563eb'
-                                  : '#059669',
-                          }}
-                          onClick={() =>
-                            setAnnotationBrush((prev) => {
-                              const i = ANNOTATION_BRUSH_CYCLE.indexOf(
-                                prev as (typeof ANNOTATION_BRUSH_CYCLE)[number],
-                              )
-                              return ANNOTATION_BRUSH_CYCLE[i === -1 ? 0 : (i + 1) % ANNOTATION_BRUSH_CYCLE.length]
-                            })
-                          }
-                          title={t({
-                            en: 'Annotation color: click to cycle Green -> Red -> Blue.',
-                            fr: "Couleur d'annotation : clique pour alterner Vert -> Rouge -> Bleu.",
-                          })}
-                        >
-                          <Circle className="h-4 w-4" fill="currentColor" strokeWidth={1.6} aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          className={[
-                            'counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0',
-                            annotationTool === 'arrow'
-                              ? 'border-red-500 bg-[var(--accent-bg)] text-[var(--accent)] ring-2 ring-red-300'
-                              : '',
-                          ].join(' ')}
-                          aria-pressed={annotationTool === 'arrow'}
-                          onClick={() => setAnnotationTool((tool) => (tool === 'arrow' ? 'none' : 'arrow'))}
-                          title={t({
-                            en: 'Arrow tool: click source then destination square. Click again to disable.',
-                            fr: 'Outil flèche : clique la case de départ puis la case d’arrivée. Reclique pour désactiver.',
-                          })}
-                        >
-                          <ArrowUpRight className="h-3 w-3" strokeWidth={2.25} aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          className={[
-                            'counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0',
-                            annotationTool === 'circle'
-                              ? 'border-red-500 bg-[var(--accent-bg)] text-[var(--accent)] ring-2 ring-red-300'
-                              : '',
-                          ].join(' ')}
-                          aria-pressed={annotationTool === 'circle'}
-                          onClick={() => setAnnotationTool((tool) => (tool === 'circle' ? 'none' : 'circle'))}
-                          title={t({
-                            en: 'Circle tool: click a square to toggle a circle. Click again to disable.',
-                            fr: 'Outil cercle : clique une case pour ajouter/enlever un cercle. Reclique pour désactiver.',
-                          })}
-                        >
-                          <Circle className="h-3 w-3" strokeWidth={2.25} aria-hidden />
-                        </button>
-                      </div>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="counter mb-0 inline-flex h-7 w-7 flex-shrink-0 items-center justify-center !p-0 leading-none"
-                      aria-label={t({ en: 'Board settings', fr: "Paramètres de l'échiquier" })}
-                      onClick={() => setSettingsOpen(true)}
-                    >
-                      <Settings className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden />
-                    </button>
-                  </div>
-                </div>
-                <div className="flex items-stretch gap-3">
-                  {!device.isMobile && mode === 'build' && engineBuildOn ? (
-                    <div className="w-[10px] shrink-0">
-                      <EvalBar eval={positionEval} bottomColor={boardOrientation} className="h-full min-h-0 w-full" />
-                    </div>
-                  ) : null}
-                  <div className="flex-1">
-                    <Board
-                      fen={currentFen}
-                      dests={isAnnotating ? new Map<Key, Key[]>() : boardDests}
-                      turnColor={turnColor}
-                      orientation={boardOrientation}
-                      onMove={isAnnotating ? undefined : onBoardMoveBuild}
-                      lastMove={undefined}
-                      selectedSquare={annotationTool === 'arrow' ? pendingArrowFrom : null}
-                      drawableEnabled={showBoardAnnotations}
-                      drawableVisible={showBoardAnnotations && mode === 'build'}
-                      shapes={currentShapes}
-                      annotationAutoShapes={annotationPreviewAutoShapes}
-                      onShapesChange={(next) => {
-                        setShapesByFen((prev) => ({ ...prev, [currentFen]: next }))
-                      }}
-                      annotationMode={isAnnotating}
-                      annotateVariant={
-                        isAnnotating ? (annotationTool === 'arrow' ? 'arrow' : 'circle') : null
-                      }
-                      onAnnotateStart={onAnnotateStart}
-                      onAnnotateMove={onAnnotateMove}
-                      onAnnotateEnd={onAnnotateEnd}
-                      touchMoveMode={device.isMobile}
-                    />
-                  </div>
-                </div>
-                {!device.isMobile && mode === 'build' ? (
-                  <>
-                    <div className="mt-4 flex flex-col items-center gap-2">
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                          title={t({ en: 'Go to start', fr: 'Revenir au début' })}
-                          onClick={() => void goToRoot()}
-                        >
-                          «
-                        </button>
-                        <button
-                          type="button"
-                          className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                          title={t({ en: 'Previous move', fr: 'Coup précédent' })}
-                          onClick={() => void goBack()}
-                        >
-                          ‹
-                        </button>
-                        <button
-                          type="button"
-                          className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                          title={t({ en: 'Next move', fr: 'Coup suivant' })}
-                          onClick={() => void goForward()}
-                        >
-                          ›
-                        </button>
-                        <button
-                          type="button"
-                          className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                          title={t({ en: 'Go to end', fr: 'Aller à la fin' })}
-                          onClick={() => void goToEnd()}
-                        >
-                          »
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                ) : null}
-
-                {mode === 'build' && device.isMobile ? (
-                  <OpeningExplorer
-                    fen={currentFen}
-                    collapsed={openingExplorerCollapsed}
-                    onToggleCollapsed={() => setOpeningExplorerCollapsed((v) => !v)}
-                    onPlayMove={(uci) => void onPlayExplorerMove(uci)}
-                    stockfishActive={engineBuildOn}
-                    stockfishEvaluateFen={engineBuildOn ? stockfishEvaluateFen : undefined}
-                  />
-                ) : null}
-              </div>
-            </main>
-
-            {!device.isMobile && mode === 'build' ? (
-              <div className="space-y-3">
-                <section className="rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-3 text-left shadow-[var(--shadow)]">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-xs font-semibold uppercase tracking-wide opacity-70">{STOCKFISH_VERSION_LABEL}</div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                        title={t({ en: 'Engine settings', fr: 'Paramètres moteur' })}
-                        onClick={() =>
-                          setToast({
-                            type: 'info',
-                            message: t({
-                              en: 'Engine settings will be available soon.',
-                              fr: 'Les paramètres du moteur seront disponibles bientôt.',
-                            }),
-                          })
-                        }
-                      >
-                        <Settings className="h-3.5 w-3.5" aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        className="counter mb-0 inline-flex h-7 w-7 items-center justify-center !p-0"
-                        aria-pressed={engineBuildOn}
-                        title={t({ en: 'Engine on/off', fr: 'Moteur on/off' })}
-                        onClick={() => setEngineBuildOn((v) => !v)}
-                      >
-                        <Power className="h-3.5 w-3.5" aria-hidden />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="mt-2 flex items-end gap-4">
-                    {engineBuildOn ? (
-                      <div className="text-[36px] font-semibold leading-none tracking-tight text-[var(--text-h)]">
-                        {positionEvalBusy ? '…' : formatEval(positionEval)}
-                      </div>
-                    ) : (
-                      <div className="text-[26px] font-semibold leading-none tracking-tight text-[var(--text-h)]">OFF</div>
-                    )}
-                    <div className="pb-1 text-sm font-semibold opacity-80">
-                      {t({ en: 'Depth {depth}', fr: 'Profondeur {depth}' }, { depth: engineBuildOn ? (positionEval?.depth ?? '—') : '—' })}
-                    </div>
-                  </div>
-                  <div className="mt-2 h-2 rounded-full bg-[var(--code-bg)]">
-                    <div className="h-full w-[72%] rounded-full bg-[var(--text-h)]" />
-                  </div>
-                  <div className="mt-3 truncate text-sm font-medium text-[var(--text-h)]">
-                    {engineBuildOn ? stockfishPvLine : '—'}
-                  </div>
-                </section>
-                <OpeningExplorer
-                  fen={currentFen}
-                  collapsed={openingExplorerCollapsed}
-                  onToggleCollapsed={() => setOpeningExplorerCollapsed((v) => !v)}
-                  onPlayMove={(uci) => void onPlayExplorerMove(uci)}
-                  stockfishActive={engineBuildOn}
-                  stockfishEvaluateFen={engineBuildOn ? stockfishEvaluateFen : undefined}
-                />
-              </div>
-            ) : null}
-
-          </div>
-          )}
-        </div>
-      )}
-
-      {modal?.kind === 'puzzleStart' ? (
-        <ModalFrame
-          title={t({ en: 'Puzzles linked to repertoire', fr: 'Puzzles liés au répertoire' })}
-          onClose={() => setModal(null)}
-          actions={
-            <div className="flex gap-2">
-              <button type="button" className="counter" onClick={() => setModal(null)}>
-                {t({ en: 'Cancel', fr: 'Annuler' })}
-              </button>
-              <button
-                type="button"
-                className="counter"
-                disabled={puzzleLoading || !modal.hasSelection || puzzleStartTagsDraft.length === 0}
-                onClick={() =>
-                  void loadPuzzleQueue({
-                    openingTags: puzzleStartTagsDraft,
-                  })
-                }
-              >
-                {t({ en: 'Start', fr: 'Démarrer' })}
-              </button>
-            </div>
-          }
-        >
-          <div className="space-y-3 text-sm">
-            <div>
-              <div className="mb-1 text-[10px] font-medium uppercase tracking-wide opacity-70">
-                {t({ en: 'Current position preview', fr: 'Aperçu de la position actuelle' })}
-              </div>
-              <div className="mx-auto w-full max-w-[210px]">
+        <>
+          {view === 'home' ? (
+            <TodayScreen
+              plan={todayPlan}
+              paused={paused}
+              busy={opening}
+              phone={device.isMobile}
+              onReview={reviewRepertoire}
+              onResume={resumeFromList}
+              onOpen={openRepertoire}
+              onShowRepertoires={() => setView('repertoires')}
+              onCreate={openCreateRepertoire}
+              onImport={() => setImportOpen(true)}
+            />
+          ) : view === 'repertoires' ? (
+            <RepertoiresScreen
+              {...repertoireHandlers}
+              plan={todayPlan}
+              pausedId={paused?.repertoireId ?? null}
+              busy={opening}
+              phone={device.isMobile}
+              onReview={reviewRepertoire}
+              onResume={resumeFromList}
+              onOpen={openRepertoire}
+              onCreate={() => openCreateRepertoire(null)}
+              onImport={() => setImportOpen(true)}
+            />
+          ) : view === 'puzzles' ? (
+            <PuzzlesScreen
+              puzzles={puzzles}
+              scope={puzzleScope}
+              repertoires={todayPlan?.repertoires ?? null}
+              phone={device.isMobile}
+              onChooseRepertoire={(repertoireId) => setPuzzleChoice({ repertoireId, from: null })}
+              onShowRepertoires={() => setView('repertoires')}
+            />
+          ) : view === 'progress' ? (
+            <ProgressScreen data={overview} phone={device.isMobile} onShowRepertoires={() => setView('repertoires')} />
+          ) : (
+            <BuildScreen
+              key={activeRepertoireId}
+              repertoire={loadedRepertoireId === activeRepertoireId ? activeRepertoire : null}
+              moveCount={loadedRepertoireId === activeRepertoireId ? allMoves.length : 0}
+              phone={device.isMobile}
+              busy={opening}
+              board={
                 <Board
                   fen={currentFen}
-                  dests={new Map()}
-                  showDests={false}
-                  turnColor={puzzleStartPreviewTurnColor}
+                  dests={isAnnotating ? NO_DESTS : boardDests}
+                  turnColor={turnColor}
                   orientation={boardOrientation}
-                  drawableEnabled={false}
-                  drawableVisible={false}
-                  shapes={[]}
-                  annotationAutoShapes={[]}
-                  annotationMode={false}
+                  onMove={isAnnotating ? undefined : onBoardMoveBuild}
+                  lastMove={boardLastMove}
+                  selectedSquare={annotationTool === 'arrow' ? pendingArrowFrom : null}
+                  drawableEnabled={showBoardAnnotations}
+                  drawableVisible={showBoardAnnotations}
+                  shapes={currentShapes}
+                  annotationAutoShapes={annotationPreviewAutoShapes}
+                  onShapesChange={(next) => {
+                    setShapesByFen((prev) => ({ ...prev, [currentFen]: next }))
+                  }}
+                  annotationMode={isAnnotating}
+                  annotateVariant={annotationTool === 'none' ? null : annotationTool}
+                  onAnnotateStart={onAnnotateStart}
+                  onAnnotateMove={onAnnotateMove}
+                  onAnnotateEnd={onAnnotateEnd}
                   touchMoveMode={device.isMobile}
                 />
-              </div>
-            </div>
-            <div className="rounded border border-[var(--border)] bg-[var(--bg)] p-2 text-xs">
-              <div className="mb-1 text-[10px] font-medium uppercase tracking-wide opacity-70">{t({ en: 'Detected openings', fr: 'Ouvertures détectées' })}</div>
-              {puzzleStartTagsDraft.length === 0 ? (
-                <div className="opacity-70">{puzzleLoading ? t({ en: 'Analyzing…', fr: 'Analyse…' }) : t({ en: 'No tag detected.', fr: 'Aucun tag détecté.' })}</div>
-              ) : (
-                <div className="flex flex-wrap gap-1">
-                  {puzzleStartTagsDraft
-                    .slice()
-                    .sort((a, b) => a.localeCompare(b))
-                    .map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded border border-[var(--accent-border)] bg-[var(--accent-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent)]"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                </div>
-              )}
-            </div>
-
-            {!modal.hasSelection ? (
-              <div className="text-xs opacity-80">
-                {t({ en: 'Select a position in the tree before launching puzzles.', fr: "Sélectionne une position dans l'arbre avant de lancer les puzzles." })}
-              </div>
-            ) : null}
-            {puzzleLoading ? <div className="text-xs opacity-80">{t({ en: 'Opening analysis…', fr: 'Analyse des ouvertures…' })}</div> : null}
-          </div>
-        </ModalFrame>
-      ) : null}
+              }
+              fen={currentFen}
+              forest={forest}
+              path={path}
+              move={selectedMove}
+              reviewCount={variationReview.positions.length}
+              onReview={() =>
+                void startTrainRun({
+                  kind: variationReview.scopeRootId == null ? 'full' : 'selection',
+                  positions: variationReview.positions,
+                  scopeRootId: variationReview.scopeRootId,
+                })
+              }
+              paused={paused}
+              onResume={() => void resumeTrainRun()}
+              onOtherTraining={() =>
+                setModal({
+                  kind: 'trainStart',
+                  fullCount: trainPositions.length,
+                  selectionCount: selectionTrainPositions.length,
+                  hasSelection: currentNodeId != null,
+                })
+              }
+              onPuzzles={() => {
+                if (!activeRepertoireId) return
+                const label = selectedMove ? `${moveNumberPrefix(path.length - 1, true)}${formatMoveWithNag(selectedMove)}` : ''
+                setPuzzleChoice({ repertoireId: activeRepertoireId, from: selectedMove ? { moveId: selectedMove.id, label } : null })
+                setView('puzzles')
+              }}
+              onOpenSettings={() => setSettingsOpen(true)}
+              repertoireActions={activeRepertoireId ? repertoireActions(activeRepertoireId) : []}
+              onBack={() => setView(lastListViewRef.current)}
+              onSelect={(move) => void selectVariant(move)}
+              onPromote={(move) => void onMakeMainLine(move)}
+              onMoveUp={(move) => void onPromoteVariant(move)}
+              onCopy={(move) => void onCopyVariantPgn(move)}
+              onDelete={(move) => setModal({ kind: 'confirmDeleteMove', move })}
+              onStart={() => void goToRoot()}
+              onPrevious={() => void goBack()}
+              onNext={() => void goForward()}
+              onEnd={() => void goToEnd()}
+              onFlip={() => setFlipBoard((v) => !v)}
+              tool={annotationTool}
+              brush={annotationBrush}
+              onTool={setAnnotationTool}
+              onBrush={setAnnotationBrush}
+              onSaveNote={saveNote}
+              engine={engine}
+              onPlayUci={onPlayUci}
+            />
+          )}
+          {device.isMobile ? <AppTabBar page={page} onNavigate={navigate} /> : null}
+        </>
+      )}
 
       {modal?.kind === 'trainStart' ? (
         <ModalFrame
@@ -3508,7 +1646,7 @@ export function BuildMode() {
           </div>
           {!modal.hasSelection ? (
             <div className="mt-2 text-sm opacity-80">
-              {t({ en: 'Select a move in the tree to train only this variation.', fr: "Sélectionne un coup dans l'arbre pour entraîner uniquement cette variante." })}
+              {t({ en: 'Choose a move in the list to train only this variation.', fr: "Choisissez un coup dans la liste pour entraîner seulement cette variante." })}
             </div>
           ) : null}
           {modal.fullCount === 0 ? (
@@ -3516,7 +1654,7 @@ export function BuildMode() {
           ) : null}
 
           <div className="mt-4 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
-            <span className="text-[var(--text-h)]">{t({ en: 'Train main line only (your color)', fr: 'Entraîner la ligne principale seulement (ta couleur)' })}</span>
+            <span className="text-[var(--text-h)]">{t({ en: 'Train main line only (your color)', fr: 'Entraîner la ligne principale seulement (votre couleur)' })}</span>
             <button
               type="button"
               className={['toggle-switch', trainMainLineOnly ? 'is-on' : ''].join(' ')}
@@ -3584,17 +1722,17 @@ export function BuildMode() {
                   if (!modal.hasSelection) return
                   setRandomScopeSelected((v) => !v)
                 }}
-                title={!modal.hasSelection ? t({ en: 'Select a move in tree to enable.', fr: 'Sélectionne un coup dans l’arbre pour activer.' }) : ''}
+                title={!modal.hasSelection ? t({ en: 'Choose a move in the list to enable.', fr: 'Choisissez un coup dans la liste pour activer.' }) : ''}
               >
                 <span className="toggle-thumb" />
               </button>
             </div>
             {!modal.hasSelection ? (
-              <div className="text-xs opacity-80">{t({ en: 'Select a move in tree to enable this mode.', fr: 'Sélectionne un coup dans l’arbre pour activer ce mode.' })}</div>
+              <div className="text-xs opacity-80">{t({ en: 'Choose a move in the list to enable this mode.', fr: 'Choisissez un coup dans la liste pour activer ce mode.' })}</div>
             ) : null}
 
             <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
-              <span className="text-[var(--text-h)]">{t({ en: 'Train main line only (your color)', fr: 'Entraîner la ligne principale seulement (ta couleur)' })}</span>
+              <span className="text-[var(--text-h)]">{t({ en: 'Train main line only (your color)', fr: 'Entraîner la ligne principale seulement (votre couleur)' })}</span>
               <button
                 type="button"
                 className={['toggle-switch', trainMainLineOnly ? 'is-on' : ''].join(' ')}
@@ -3633,6 +1771,7 @@ export function BuildMode() {
                       const reps = await refreshRepertoireOverview()
                       if (activeRepertoireId === rep.id) {
                         setActiveRepertoireId(reps[0]?.id ?? null)
+                        if (view === 'session') setView('repertoires')
                       }
                       if (shareTarget?.id === rep.id) setShareTarget(null)
                       if (renameTarget?.id === rep.id) setRenameTarget(null)
@@ -3679,6 +1818,7 @@ export function BuildMode() {
                     setToast(null)
                     try {
                       await deleteMoveSubtree({ repertoireId: activeRepertoireId, rootMoveId })
+                      setPuzzleChoice(null)
                       await refreshAllMoves(activeRepertoireId)
                       await refreshRepertoireOverview()
 
@@ -3787,7 +1927,7 @@ export function BuildMode() {
           flipBoard={flipBoard}
           showDests={showDests}
           showBoardAnnotations={showBoardAnnotations}
-          showAnnotationsToggle={mode !== 'puzzle'}
+          showAnnotationsToggle
           animationSpeed={playbackSettings.animationSpeed}
           replayMoves={playbackSettings.replayMoves}
           soundOn={playbackSettings.soundOn}
@@ -3805,75 +1945,7 @@ export function BuildMode() {
         />
       ) : null}
 
-      {homeHelpOpen ? (
-        <ModalFrame
-          title={t({ en: 'About Opening Grinder', fr: 'À propos d’Opening Grinder' })}
-          onClose={() => setHomeHelpOpen(false)}
-          actions={
-            <button type="button" className="counter" onClick={() => setHomeHelpOpen(false)}>
-              {t({ en: 'Close', fr: 'Fermer' })}
-            </button>
-          }
-        >
-          <p className="text-sm leading-relaxed text-[var(--text)]">
-            {t({
-              en: 'Opening Grinder helps you build chess opening repertoires, train positions with spaced repetition, and practice puzzles. Your data is stored locally on this device; sign in from the profile menu to sync across devices when cloud is configured.',
-              fr: 'Opening Grinder t’aide à construire des répertoires d’ouvertures, à t’entraîner sur les positions (répétition espacée) et à pratiquer des puzzles. Tes données sont stockées localement sur cet appareil ; connecte-toi via le menu profil pour synchroniser entre appareils lorsque le cloud est configuré.',
-            })}
-          </p>
-        </ModalFrame>
-      ) : null}
-
-      {homeAddRepertoireOpen ? (
-        <ModalFrame
-          title={t({ en: 'Add a repertoire', fr: 'Ajouter un répertoire' })}
-          onClose={() => setHomeAddRepertoireOpen(false)}
-          actions={
-            <button type="button" className="counter" onClick={() => setHomeAddRepertoireOpen(false)}>
-              {t({ en: 'Cancel', fr: 'Annuler' })}
-            </button>
-          }
-        >
-          <div className="flex flex-col gap-2 text-sm">
-            <button
-              type="button"
-              className="counter w-full py-2 text-left"
-              onClick={() => {
-                setHomeAddRepertoireOpen(false)
-                openCreateRepertoire(null)
-              }}
-            >
-              {t({ en: 'Create repertoire', fr: 'Créer un répertoire' })}
-            </button>
-            <button
-              type="button"
-              className="counter w-full py-2 text-left"
-              onClick={() => {
-                setHomeAddRepertoireOpen(false)
-                setImportOpen(true)
-              }}
-            >
-              {t({ en: 'Import repertoire', fr: 'Importer un répertoire' })}
-            </button>
-            <button
-              type="button"
-              className="counter w-full py-2 text-left"
-              onClick={() => {
-                setHomeAddRepertoireOpen(false)
-                setToast({
-                  type: 'info',
-                  message: t({
-                    en: 'Repertoire explorer panel is coming next.',
-                    fr: 'Le panneau exploration des répertoires arrive ensuite.',
-                  }),
-                })
-              }}
-            >
-              {t({ en: 'Explore repertoires', fr: 'Explorer les répertoires' })}
-            </button>
-          </div>
-        </ModalFrame>
-      ) : null}
+      {toast ? <AppToast toast={toast} onClose={closeToast} /> : null}
 
       <CreateRepertoireModal
         open={createRepertoireOpen}

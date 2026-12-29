@@ -20,12 +20,12 @@ export function ModalFrame({
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-[520px] rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4 shadow-[var(--shadow)]">
+      <div className="w-full max-w-[520px] rounded-xl border border-[var(--border)] bg-white p-5 text-left shadow-[var(--shadow)]">
         <div className="flex items-start justify-between gap-3">
-          <div className="text-sm font-medium text-[var(--text-h)]">{title}</div>
+          <div className="text-lg font-bold leading-snug text-[var(--text-h)]">{title}</div>
           <button
             type="button"
-            className="rounded px-2 py-1 text-sm hover:bg-[var(--accent-bg)]"
+            className="-mr-2 -mt-2 size-11 shrink-0 rounded-lg text-base hover:bg-[var(--accent-bg)]"
             onClick={onClose}
             aria-label={t({ en: 'Close', fr: 'Fermer' })}
           >

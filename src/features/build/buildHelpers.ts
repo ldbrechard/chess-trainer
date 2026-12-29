@@ -13,13 +13,6 @@ export function sleep(ms: number) {
   })
 }
 
-export function formatDurationMs(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  const mm = Math.floor(s / 60)
-  const ss = s % 60
-  return `${mm}:${String(ss).padStart(2, '0')}`
-}
-
 /** Chessground must revert the drag if the move is not applied (see Board `after`). */
 export function rejectBoardMove(): never {
   const e = new Error('BOARD_MOVE_REJECTED')
@@ -82,30 +75,8 @@ export function computeTrainPositionsForRepertoire(side: Side, moves: Move[]): A
   return out
 }
 
-export function computeMaxDepthForRepertoire(moves: Move[]): number {
-  if (moves.length === 0) return 0
-  const byId = new Map<string, Move>()
-  for (const move of moves) byId.set(move.id, move)
-  const depthById = new Map<string, number>()
-  const depthOf = (id: string): number => {
-    const cached = depthById.get(id)
-    if (cached != null) return cached
-    const move = byId.get(id)
-    if (!move) return 0
-    const depth = move.parentId ? depthOf(move.parentId) + 1 : 1
-    depthById.set(id, depth)
-    return depth
-  }
-  let maxDepth = 0
-  for (const move of moves) {
-    const d = depthOf(move.id)
-    if (d > maxDepth) maxDepth = d
-  }
-  return maxDepth
-}
-
-export function computeMainLineTerminalFen(moves: Move[]): string {
-  if (moves.length === 0) return new Chess().fen()
+/** The preferred move at each step, from the start. */
+export function computeMainLine(moves: Move[]): Move[] {
   const childrenByParent = new Map<string | null, Move[]>()
   for (const m of moves) {
     const key = m.parentId ?? null
@@ -113,15 +84,11 @@ export function computeMainLineTerminalFen(moves: Move[]): string {
     if (list) list.push(m)
     else childrenByParent.set(key, [m])
   }
-  let parentId: string | null = null
-  let currentFen = new Chess().fen()
+  const line: Move[] = []
   for (;;) {
-    const children = childrenByParent.get(parentId) ?? []
-    if (children.length === 0) return currentFen
-    const main = pickMainLineChild(children)
-    if (!main) return currentFen
-    currentFen = main.fen
-    parentId = main.id
+    const main = pickMainLineChild(childrenByParent.get(line.at(-1)?.id ?? null) ?? [])
+    if (!main) return line
+    line.push(main)
   }
 }
 
@@ -138,33 +105,22 @@ export function compareRepertoiresByLastTrainDesc(
   return bk.localeCompare(ak)
 }
 
-export function pvUciToSanLine(fen: string, pvUci: string[] | undefined): string {
-  if (!pvUci || pvUci.length === 0) return '—'
+/** « 5... d6 6. O-O a6 »; stops at the first move that cannot be played from this position. */
+export function pvUciToSanLine(fen: string, pvUci: readonly string[], maxMoves = Infinity): string {
   const c = new Chess()
+  const out: string[] = []
   try {
     c.load(fen)
-  } catch {
-    return pvUci.join(' ')
-  }
-  const out: string[] = []
-  for (let i = 0; i < pvUci.length; i += 1) {
-    const uci = pvUci[i]
-    if (typeof uci !== 'string' || uci.length < 4) break
-    const from = uci.slice(0, 2)
-    const to = uci.slice(2, 4)
-    const promotion = uci.length > 4 ? uci[4] : undefined
-    // chess.js v1 throws on illegal moves (does not return null).
-    let m: ReturnType<Chess['move']> | null = null
-    try {
-      m = c.move({ from, to, promotion: promotion as 'q' | 'r' | 'b' | 'n' | undefined })
-    } catch {
-      break
+    for (const uci of pvUci.slice(0, maxMoves)) {
+      const white = c.turn() === 'w'
+      const number = c.moveNumber()
+      const { san } = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] })
+      out.push(white ? `${number}. ${san}` : out.length === 0 ? `${number}... ${san}` : san)
     }
-    if (!m) break
-    if (m.color === 'w') out.push(`${Math.max(1, c.moveNumber() - 1)}. ${m.san}`)
-    else out.push(m.san)
+  } catch {
+    // chess.js throws on an illegal move: the line belongs to another position.
   }
-  return out.length > 0 ? out.join(' ') : pvUci.filter((x) => typeof x === 'string').join(' ')
+  return out.join(' ')
 }
 
 export function lineToPgnMoves(moves: Move[]): string {
@@ -177,18 +133,4 @@ export function lineToPgnMoves(moves: Move[]): string {
   }
   tokens.push('*')
   return tokens.join(' ')
-}
-
-export function formatLastTrainLabel(
-  dayKey: string | undefined,
-  t: (msg: { en: string; fr: string }, vars?: Record<string, string | number>) => string,
-): string {
-  if (!dayKey) return t({ en: 'Never', fr: 'Jamais' })
-  const [y, m, d] = dayKey.split('-').map(Number)
-  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return dayKey
-  const trainMs = new Date(y, m - 1, d, 12, 0, 0, 0).getTime()
-  const daysAgo = Math.max(0, Math.floor((Date.now() - trainMs) / 86400000))
-  if (daysAgo === 0) return t({ en: 'Today', fr: "Aujourd'hui" })
-  if (daysAgo === 1) return t({ en: 'Yesterday', fr: 'Hier' })
-  return t({ en: '{count} days ago', fr: 'Il y a {count} jours' }, { count: daysAgo })
 }

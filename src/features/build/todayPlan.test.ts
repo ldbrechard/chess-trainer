@@ -70,7 +70,7 @@ describe('today', () => {
       fsrsFirstDayKey: '2026-12-27',
     })
     const today = plan([repertoire('ck', 'black', 'e4 c6 d4 d5'), it4])
-    expect(today).toMatchObject({ reviews: 1, discoveries: 3, repertoireCount: 2 })
+    expect(today).toMatchObject({ reviews: 1, discoveries: 3 })
     expect(today.ready.map((d) => [d.id, d.reviews, d.discoveries])).toEqual([
       ['it', 1, 1],
       ['ck', 0, 2],
@@ -86,6 +86,7 @@ describe('today', () => {
     ]).ready
     expect(day!.first!.lastMove).toEqual(['d2', 'd4'])
     expect(day!.first!.fen.split(' ')[1]).toBe('b')
+    expect(day!.firstMoves).toBe('1. e4 c6 2. d4 d5')
   })
 
   it('has no last move on the starting position', () => {
@@ -94,7 +95,11 @@ describe('today', () => {
 
   it('leaves out repertoires without any position to play, but counts them', () => {
     const today = plan([repertoire('a', 'white', ''), repertoire('b', 'black', 'e4')])
-    expect(today).toMatchObject({ ready: [], rest: [], repertoireCount: 2 })
+    expect(today).toMatchObject({ ready: [], rest: [] })
+    expect(today.repertoires.map((d) => [d.id, d.moveCount, d.positions])).toEqual([
+      ['a', 0, 0],
+      ['b', 1, 0],
+    ])
   })
 
   it('announces the next review when everything is done', () => {

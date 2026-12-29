@@ -18,18 +18,19 @@ Fournir une analyse de position **locale** en mode Build via **Stockfish.js 17.1
    - Protocole **UCI** par `postMessage(string)` ; réponses en chaînes (souvent une ligne par message).
    - Séquence d’init : `uci` → attente `uciok` → `isready` → `readyok`.
    - Analyse : `ucinewgame` (optionnel), `position fen <FEN>`, `go depth <n> movetime <ms>`.
-   - Lecture du dernier `score cp` ou `score mate` dans les lignes `info` avant `bestmove`.
+   - Les lignes `info` sont lues par `parseEngineLines` (`src/lib/engineEval.ts`). Stockfish note pour le camp au trait : le score est remis du point de vue des **Blancs**.
+   - Une analyse abandonnée (position changée) envoie `stop` et laisse la place à la suivante.
 
-4. **UI Build**
-   - Bouton **cerveau** : active / désactive l’analyse ; à la désactivation, le worker est terminé.
-   - **Texte d’évaluation** pour la position courante (centipions ou `#mate`).
-   - **Barre verticale** blanc / noir : avantage blanc en haut, noir en bas (score interprété en perspective **Blancs + / Noirs −**).
-   - **Arbre d’ouverture** : pour chaque coup suggéré (UCI), évaluation de la position **après** ce coup (FEN dérivée avec `chess.js`), affichage compact à côté du SAN.
+4. **UI Build** (`EnginePanel`, `useEngine`)
+   - Bouton **Démarrer / Arrêter** ; à l’arrêt, ou hors de la page Construire, le worker est terminé.
+   - **Score** et son sens en mots (« Position égale », « Les Blancs sont un peu mieux »…), barre horizontale blanc / noir.
+   - Les **deux meilleures lignes**, en SAN.
+   - **Parties Lichess** : évaluation de la position **après** chaque coup proposé.
 
 ## Paramètres par défaut
 
-- Profondeur cible : **12** ; `movetime` : **400 ms** (position courante), **300 ms** (coups explorer — file séquentielle pour limiter la charge CPU).
-- `MultiPV` : 1.
+- Position affichée : profondeur **18**, `movetime` **1500 ms**, `MultiPV` **2**.
+- Coups de la liste Lichess : profondeur **10**, `movetime` **300 ms**, l’un après l’autre.
 
 ## Limitations
 
@@ -40,5 +41,4 @@ Fournir une analyse de position **locale** en mode Build via **Stockfish.js 17.1
 ## Évolutions possibles
 
 - Réglages utilisateur (profondeur / temps).
-- File d’attente annulable sur changement de FEN avant fin de `go`.
 - Variante Chess960 si le répertoire le supporte (`UCI_Chess960`).

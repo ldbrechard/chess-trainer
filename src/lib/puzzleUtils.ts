@@ -2,7 +2,6 @@ import { Chess } from 'chess.js'
 import type { Key } from 'chessground/types'
 
 export type PuzzleDifficulty = 'easy' | 'medium' | 'hard'
-export type PuzzleScope = 'repertoire' | 'current'
 
 export type PuzzleRow = {
   PuzzleId: string
@@ -24,6 +23,8 @@ export type PuzzlePrepared = {
   openingTags: string
   gameUrl: string | null
   playerTurn: 'w' | 'b'
+  /** Opponent's move that leads to the position to solve. */
+  lastMove: [Key, Key]
 }
 
 export function ratingRangeForDifficulty(difficulty: PuzzleDifficulty): { min: number; max: number } {
@@ -38,28 +39,6 @@ export function ratingRangeForDifficulty(difficulty: PuzzleDifficulty): { min: n
   }
 }
 
-export function openingNameToTagCandidates(name: string): string[] {
-  const clean = name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-  if (!clean) return []
-  const words = clean.split('_').filter(Boolean)
-  if (words.length === 0) return []
-
-  const out = new Set<string>()
-  if (words.length >= 2) {
-    for (let i = 2; i <= words.length; i += 1) {
-      out.add(words.slice(0, i).join('_'))
-    }
-  } else {
-    out.add(clean)
-  }
-  out.add(clean)
-  return [...out]
-}
-
 export function openingNameToCanonicalTag(name: string): string {
   return name
     .normalize('NFD')
@@ -67,11 +46,6 @@ export function openingNameToCanonicalTag(name: string): string {
     .replace(/['’]/g, '')
     .replace(/[^a-zA-Z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
-}
-
-export function titleToTagCandidates(title: string | undefined): string[] {
-  if (!title) return []
-  return openingNameToTagCandidates(title)
 }
 
 export function shuffleArray<T>(items: T[]): T[] {
@@ -96,7 +70,11 @@ export function playUci(chess: Chess, uci: string) {
   const from = t.slice(0, 2)
   const to = t.slice(2, 4)
   const promotion = t.length >= 5 ? (t[4] as 'q' | 'r' | 'b' | 'n') : undefined
-  return chess.move({ from, to, promotion })
+  try {
+    return chess.move({ from, to, promotion })
+  } catch {
+    return null
+  }
 }
 
 export function preparePuzzle(row: PuzzleRow): PuzzlePrepared | null {
@@ -127,22 +105,8 @@ export function preparePuzzle(row: PuzzleRow): PuzzlePrepared | null {
     openingTags: row.OpeningTags ?? '',
     gameUrl: row.GameUrl ?? null,
     playerTurn: c.turn(),
+    lastMove: [first.from, first.to],
   }
-}
-
-export function uciFromBoardMove(from: Key, to: Key, promotion?: string): string {
-  const promo = promotion?.trim().toLowerCase()
-  if (promo && ['q', 'r', 'b', 'n'].includes(promo)) return `${from}${to}${promo}`
-  return `${from}${to}`
-}
-
-export function areUciMovesEquivalent(expected: string, attempted: string): boolean {
-  const a = expected.trim().toLowerCase()
-  const b = attempted.trim().toLowerCase()
-  if (a === b) return true
-  // If expected has promotion and attempted does not, treat as mismatch.
-  if (a.length >= 5 || b.length >= 5) return false
-  return a.slice(0, 4) === b.slice(0, 4)
 }
 
 export function uciToMoveKeys(uci: string): { from: Key; to: Key } | null {

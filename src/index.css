@@ -154,40 +154,6 @@ code,
   pointer-events: none;
 }
 
-/* Boutons compacts mode train (même accent que .counter dans App.css) */
-.train-accent-btn {
-  font-family: var(--mono);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 5px;
-  font-size: 10px;
-  line-height: 1;
-  padding: 4px 7px;
-  color: var(--accent);
-  background: var(--accent-bg);
-  border: 2px solid transparent;
-  transition: border-color 0.2s ease;
-}
-
-.train-accent-btn:hover:not(:disabled) {
-  border-color: var(--accent-border);
-}
-
-.train-accent-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-.train-accent-btn--icon {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  padding: 0;
-  font-size: 11px;
-}
-
 .toggle-switch {
   position: relative;
   display: inline-flex;
@@ -267,46 +233,6 @@ code {
   color: var(--text);
   color-scheme: light;
   font-family: 'Manrope', var(--sans);
-}
-
-.web-panel {
-  border: 1px solid var(--border);
-  border-radius: var(--web-radius);
-  background: var(--social-bg);
-  box-shadow: var(--shadow);
-}
-
-.web-dashboard-card {
-  border: 1px solid var(--border);
-  border-radius: var(--web-radius);
-  background: var(--social-bg);
-  padding: 14px;
-  box-shadow: var(--shadow);
-  transition: transform 120ms ease;
-}
-
-.web-dashboard-card:hover {
-  transform: translateY(-1px);
-}
-
-.web-metric {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  padding: 5px 7px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.web-metric span {
-  opacity: 0.72;
-}
-
-.web-metric strong {
-  color: var(--text-h);
-  font-family: var(--mono);
-  font-size: 11px;
 }
 
 .repertoire-preview coords {
@@ -393,7 +319,27 @@ code {
   background: var(--session-tint);
 }
 
+.session-btn.is-primary {
+  padding: 0 24px;
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.session-btn.is-primary:hover:not(:disabled) {
+  background: #3d27cc;
+}
+
+.session-btn[aria-pressed='true'],
+.session-icon-btn[aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--session-tint);
+  color: var(--primary);
+}
+
 .session-btn:disabled,
+.session-icon-btn:disabled,
 .session-link-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -819,8 +765,7 @@ code {
 
 /* Navigation shared by every page: top bar on desktop, bottom bar on a phone. Light theme only, like .web-shell. */
 .app-header,
-.app-tabs,
-.app-filter {
+.app-tabs {
   --app-line: #dfdbec;
   --app-tint: #efecfb;
   color-scheme: light;
@@ -902,18 +847,9 @@ code {
 }
 
 .app-header button:focus-visible,
-.app-tabs button:focus-visible,
-.app-filter button:focus-visible {
+.app-tabs button:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
-}
-
-.app-page {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 1720px;
-  margin: 0 auto;
-  padding: 24px 40px 32px;
 }
 
 .app-tabs {
@@ -951,29 +887,6 @@ code {
 
 .app-tabs button:focus-visible {
   outline-offset: -3px;
-}
-
-.app-filter {
-  display: flex;
-  gap: 8px;
-}
-
-.app-filter button {
-  flex: 1;
-  min-height: 44px;
-  border: 1px solid var(--app-line);
-  border-radius: 10px;
-  background: #ffffff;
-  color: var(--text-h);
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.app-filter button[aria-pressed='true'] {
-  border-color: var(--primary);
-  background: var(--app-tint);
-  color: var(--primary);
 }
 
 /* « Aujourd'hui »: built on the session styles above. */
@@ -1143,7 +1056,7 @@ code {
   color: var(--text-h);
 }
 
-.today-mastery {
+.mastery-bar {
   display: flex;
   gap: 2px;
   height: 8px;
@@ -1151,16 +1064,16 @@ code {
   border-radius: 99px;
 }
 
-.today-mastery > div {
+.mastery-bar > div {
   flex: 0 1 0;
   background: var(--session-line);
 }
 
-.today-mastery > .is-learning {
+.mastery-bar > .is-learning {
   background: #9a8be6;
 }
 
-.today-mastery > .is-acquired {
+.mastery-bar > .is-acquired {
   background: var(--primary);
 }
 
@@ -1326,7 +1239,7 @@ code {
     gap: 10px;
   }
 
-  .today-mastery {
+  .mastery-bar {
     height: 10px;
   }
 
@@ -1372,12 +1285,1406 @@ code {
   }
 }
 
+/* Pages of the four tabs: « Répertoires », « Puzzles », « Progrès ». */
+.page {
+  gap: 24px;
+  padding: 14px 20px calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.page-head h1 {
+  flex: 1;
+}
+
+.page-text {
+  max-width: 640px;
+  color: var(--text);
+  font-size: 17px;
+}
+
+/* « … » button and its list of actions. */
+.action-menu {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.action-menu ul {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 220px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100svh - 150px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--session-line);
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 12px 32px rgba(23, 19, 43, 0.16);
+}
+
+.action-menu li.is-separated {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--session-line);
+}
+
+.action-menu li button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-h);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.action-menu li button:hover {
+  background: var(--session-tint);
+}
+
+.action-menu li button:focus-visible {
+  outline-offset: -3px;
+}
+
+.action-menu li button.is-danger {
+  color: var(--session-wrong);
+}
+
+/* Small choices side by side; the chosen ones are tinted. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chips button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--session-line);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--text-h);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chips button:hover {
+  background: var(--session-tint);
+}
+
+.chips button[aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--session-tint);
+  color: var(--primary);
+}
+
+.app-toast {
+  position: fixed;
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(520px, calc(100vw - 24px));
+  padding: 6px 6px 6px 16px;
+  border-radius: 12px;
+  background: var(--text-h);
+  color: #ffffff;
+  font-family: 'Manrope', var(--sans);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  box-shadow: 0 12px 32px rgba(23, 19, 43, 0.24);
+  transform: translateX(-50%);
+}
+
+.app-toast.is-error {
+  background: #b8400a;
+}
+
+.app-toast button {
+  display: grid;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.app-toast button:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: -4px;
+}
+
+/* Buttons of the older dialogs, brought closer to the pages they open from. */
+.web-shell [aria-modal='true'] .counter {
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid #dfdbec;
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--text-h);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.web-shell [aria-modal='true'] .counter:hover:not(:disabled) {
+  background: #efecfb;
+}
+
+/* « Répertoires » */
+.rep-section h2 {
+  padding-bottom: 10px;
+  font-size: 18px;
+}
+
+.rep-section > ul > li {
+  border-top: 1px solid var(--session-line);
+}
+
+button.rep-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rep-progress,
+.rep-name {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.rep-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+}
+
+.rep-title strong {
+  min-width: 0;
+  color: var(--text-h);
+  font-size: 18px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.rep-title .is-due {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.rep-add {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* « Construire » on a phone: the board stays in place, the panel under it scrolls. */
+.build-phone {
+  flex: none;
+  height: calc(100svh - 61px - env(safe-area-inset-bottom, 0px));
+  min-height: calc(min(100vw, 62svh) + 380px);
+  margin-bottom: calc(61px + env(safe-area-inset-bottom, 0px));
+}
+
+.build-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.build-head h1 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.build-phone .build-head .session-btn,
+.build-phone .build-head .session-icon-btn {
+  min-height: 44px;
+}
+
+.build-phone .build-head .session-btn {
+  padding: 0 16px;
+}
+
+.build-phone .build-head .session-icon-btn {
+  width: 44px;
+}
+
+.build-phone .build-head > .session-icon-btn {
+  border-color: transparent;
+}
+
+.build-sync {
+  padding: 0 12px 8px;
+}
+
+.build-sync:empty {
+  display: none;
+}
+
+.build-paused {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 12px 8px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 12px;
+  background: var(--session-tint);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.build-paused .session-btn {
+  min-height: 44px;
+}
+
+.build-phone .session-board {
+  flex-shrink: 0;
+  width: min(100%, 62svh);
+}
+
+.build-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.build-controls > div:not(.build-brushes) {
+  display: contents;
+}
+
+.build-controls .session-icon-btn {
+  flex: 1 1 36px;
+  width: auto;
+  min-height: 44px;
+}
+
+.build-brushes {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.build-brushes button {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 7px;
+  border: 2px solid transparent;
+  border-radius: 99px;
+  background-clip: content-box;
+  cursor: pointer;
+}
+
+.build-brushes button[aria-pressed='true'] {
+  border-color: var(--text-h);
+}
+
+.build-brushes .is-green {
+  background-color: #15781b;
+}
+
+.build-brushes .is-red {
+  background-color: #882020;
+}
+
+.build-brushes .is-blue {
+  background-color: #003088;
+}
+
+.build-brushes span {
+  padding-left: 6px;
+}
+
+.build-tabs {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--session-line);
+}
+
+.build-tabs button {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.build-tabs button[aria-pressed='true'] {
+  border-bottom-color: var(--primary);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.session-screen .build-tabs button:focus-visible {
+  outline-offset: -3px;
+}
+
+.build-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.build-panel > section,
+.build-panel > .page-text {
+  padding: 16px 20px;
+}
+
+.build-panel > section + section {
+  border-top: 1px solid var(--session-line);
+}
+
+.build-panel > .moves {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 10px 12px;
+}
+
+.moves {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.moves ol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.moves-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+}
+
+.moves-number {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.moves-gap {
+  padding-left: 12px;
+  color: var(--text);
+}
+
+.moves-row button,
+.moves-variation-head button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-h);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.moves-row button {
+  padding: 0 12px;
+}
+
+.moves-row button:hover,
+.moves-variation-head button:hover {
+  background: var(--session-tint);
+}
+
+.moves-row button[aria-current] {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.session-screen .moves button:focus-visible {
+  outline-offset: -3px;
+}
+
+.moves-variation {
+  margin-left: 28px;
+  border: 1px solid var(--session-line);
+  border-radius: 10px;
+}
+
+.moves-variation .moves-variation {
+  margin-left: 12px;
+}
+
+.moves-variation > ol {
+  padding: 0 4px 4px 8px;
+}
+
+.moves-variation-head {
+  display: flex;
+}
+
+.moves-variation-head button:first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 4px 0 10px;
+}
+
+.moves-variation-head svg {
+  flex-shrink: 0;
+}
+
+.moves-variation-head strong {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.moves-variation-head span {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.moves-variation-head .moves-next {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.moves-variation-head .moves-more {
+  display: grid;
+  flex-shrink: 0;
+  width: 44px;
+  place-items: center;
+}
+
+.moves-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px 8px;
+}
+
+.moves-actions .session-btn {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+/* Note, engine and Lichess games of the position on the board. */
+.note,
+.engine,
+.explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.note h2,
+.engine h2,
+.explorer h2,
+.build-moves h2 {
+  font-size: 18px;
+}
+
+.note p,
+.engine p,
+.explorer p {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.note-head h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.note-head .session-btn,
+.note-head .session-icon-btn {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+.note-head .session-icon-btn {
+  width: 44px;
+}
+
+.note label {
+  margin-bottom: -6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.note textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #8a84a3;
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--text-h);
+  font: inherit;
+  resize: vertical;
+}
+
+.note textarea:focus-visible,
+.select select:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.note-state {
+  min-height: 21px;
+  margin-top: -6px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.note-state.is-failed {
+  color: var(--session-wrong);
+  font-weight: 600;
+}
+
+.engine-score {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  color: var(--text);
+}
+
+.engine-score strong {
+  color: var(--text-h);
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.engine-bar {
+  box-sizing: border-box;
+  height: 12px;
+  overflow: hidden;
+  border: 1px solid var(--text-h);
+  border-radius: 99px;
+  background: var(--text-h);
+}
+
+.engine-bar > div {
+  height: 100%;
+  background: #ffffff;
+  transition: width 0.3s ease;
+}
+
+.engine-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 51px;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.engine-lines strong {
+  color: var(--text-h);
+}
+
+.explorer .explorer-name {
+  color: var(--text-h);
+  font-weight: 600;
+}
+
+.explorer li button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.explorer li button:hover {
+  background: var(--session-tint);
+}
+
+.explorer li strong {
+  width: 48px;
+  color: var(--text-h);
+  font-size: 15px;
+}
+
+.explorer-score,
+.explorer-count {
+  width: 44px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.explorer-score {
+  color: var(--text-h);
+  font-weight: 600;
+}
+
+.explorer-bar {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  overflow: hidden;
+  border: 1px solid #8a84a3;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.explorer-bar > span {
+  flex: 0 1 0;
+  min-width: 0;
+  overflow: hidden;
+  background: #ffffff;
+  color: var(--text-h);
+}
+
+.explorer-bar > span:nth-child(2) {
+  background: #cdc7e0;
+}
+
+.explorer-bar > span:nth-child(3) {
+  background: var(--text-h);
+  color: #ffffff;
+}
+
+.explorer-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* « Puzzles » */
+.puzzles-phone {
+  margin-bottom: calc(61px + env(safe-area-inset-bottom, 0px));
+}
+
+.puzzles-phone .page-head {
+  flex-wrap: nowrap;
+  padding: 8px 12px 8px 20px;
+}
+
+.puzzles-phone .page-head h1 {
+  font-size: 20px;
+}
+
+.puzzles-phone .page-head .session-btn {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+
+.puzzles-phone .page-head .session-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.puzzles-phone .page-head svg {
+  flex-shrink: 0;
+}
+
+.puzzles-phone .puzzle-settings {
+  padding: 4px 20px 16px;
+}
+
+.puzzles-phone .session-actions {
+  bottom: calc(61px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: 12px;
+}
+
+.puzzle-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 16px 20px 0;
+}
+
+.puzzle-side .session-prompt h2 {
+  font-size: 28px;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+
+.session-board.is-idle {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.puzzle-results,
+.puzzle-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.puzzle-results h2 {
+  font-size: 16px;
+}
+
+.puzzle-results ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.puzzle-results button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid #c9c0f5;
+  border-radius: 10px;
+  background: var(--session-tint);
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.puzzle-results button.is-fail {
+  border-color: #f3c9b0;
+  background: #fdeee4;
+  color: var(--session-wrong);
+}
+
+.puzzle-results button[aria-current] {
+  box-shadow: inset 0 0 0 1px currentColor;
+  border-color: currentColor;
+}
+
+.puzzle-settings label {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.puzzle-settings .chips button {
+  flex: 1;
+}
+
+.select {
+  position: relative;
+}
+
+.select select {
+  box-sizing: border-box;
+  width: 100%;
+  height: 48px;
+  padding: 0 40px 0 14px;
+  border: 1px solid #8a84a3;
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--text-h);
+  font: inherit;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  appearance: none;
+  cursor: pointer;
+}
+
+.select svg {
+  position: absolute;
+  top: 15px;
+  right: 14px;
+  pointer-events: none;
+}
+
+/* « Progrès » */
+.progress-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px 56px;
+}
+
+.progress-split.is-separated {
+  padding-top: 24px;
+  border-top: 1px solid var(--session-line);
+}
+
+.progress-main,
+.progress-upcoming {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.progress-main {
+  flex: 999 1 520px;
+}
+
+.progress-upcoming {
+  flex: 1 1 300px;
+}
+
+.progress section > h2 {
+  font-size: 18px;
+}
+
+.progress-split:not(.is-separated) .progress-main > h2 {
+  font-size: 25px;
+}
+
+.progress-main > .session-btn {
+  align-self: flex-start;
+}
+
+.progress .mastery-bar {
+  height: 14px;
+}
+
+.progress p {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.progress-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.progress-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.progress-legend strong {
+  color: var(--text-h);
+}
+
+.progress-legend span {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--session-line);
+}
+
+.progress-legend .is-learning {
+  background: #9a8be6;
+}
+
+.progress-legend .is-acquired {
+  background: var(--primary);
+}
+
+.progress-figures {
+  display: flex;
+  flex: 1 1 300px;
+  gap: 20px 28px;
+}
+
+.progress-figures > div {
+  flex: 1;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.progress-figures strong {
+  display: block;
+  color: var(--text-h);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.chart {
+  position: relative;
+  height: 120px;
+  margin: 10px 0 0 36px;
+}
+
+.chart-line {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-bottom: 1px solid var(--session-line);
+}
+
+.chart-line span {
+  position: absolute;
+  right: calc(100% + 8px);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  transform: translateY(-50%);
+}
+
+.chart ol {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: 2px;
+}
+
+.chart li {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.chart li > div {
+  width: 100%;
+  max-width: 20px;
+  border-radius: 4px 4px 0 0;
+  background: var(--primary);
+}
+
+.chart li:hover {
+  background: var(--session-tint);
+}
+
+.chart-tip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  z-index: 2;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--text-h);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.chart li:hover .chart-tip {
+  opacity: 1;
+}
+
+/* Near the edges the label stays inside the chart. */
+.chart li:nth-child(-n + 5) .chart-tip {
+  left: 0;
+  transform: none;
+}
+
+.chart li:nth-last-child(-n + 5) .chart-tip {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+.chart-ends {
+  display: flex;
+  justify-content: space-between;
+  margin: 6px 0 0 36px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.upcoming {
+  display: flex;
+  height: 150px;
+}
+
+.upcoming li {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.upcoming strong {
+  color: var(--text-h);
+  font-size: 15px;
+}
+
+.upcoming div {
+  flex-shrink: 0;
+  width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--primary);
+}
+
+.progress-table table {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+}
+
+.progress-table th,
+.progress-table td {
+  padding: 14px 16px 14px 0;
+  text-align: left;
+}
+
+.progress-table thead th {
+  padding: 8px 16px 8px 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.progress-table thead th:first-child {
+  width: 32%;
+}
+
+.progress-table tbody tr {
+  border-top: 1px solid var(--session-line);
+}
+
+.progress-table tbody th {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.progress-table th:last-child,
+.progress-table td:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.progress-next::first-letter {
+  text-transform: uppercase;
+}
+
+@media (max-width: 1199px) {
+  .app-last-sync {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .page {
+    gap: 32px;
+    padding: 32px max(40px, calc(50% - 560px)) 40px;
+  }
+
+  .page-head h1 {
+    font-size: 34px;
+  }
+
+  .app-toast {
+    bottom: 24px;
+  }
+
+  .rep-section h2 {
+    padding-bottom: 14px;
+    font-size: 20px;
+  }
+
+  div.rep-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 20px 32px;
+    padding: 20px 0;
+  }
+
+  .rep-board {
+    flex-shrink: 0;
+    width: 112px;
+  }
+
+  .rep-name {
+    flex: 1 1 200px;
+    gap: 4px;
+  }
+
+  .rep-name h3 {
+    color: var(--text-h);
+  }
+
+  .rep-moves {
+    color: var(--text-h);
+    font-size: 15px;
+  }
+
+  .rep-progress {
+    flex: 1 1 200px;
+  }
+
+  .rep-progress strong {
+    color: var(--text-h);
+    font-size: 16px;
+  }
+
+  .rep-actions {
+    display: flex;
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 260px;
+  }
+
+  .build {
+    gap: 20px;
+    padding: 20px 40px 32px;
+  }
+
+  .build .build-head {
+    gap: 12px 16px;
+    padding: 0;
+  }
+
+  .build-head h1 {
+    flex: 0 1 auto;
+    font-size: 28px;
+  }
+
+  .build-size {
+    flex: 1;
+    color: var(--text);
+    white-space: nowrap;
+  }
+
+  .build-paused {
+    margin: 0;
+  }
+
+  /* The moves on the right, the note and the engine under the board. */
+  .build-columns {
+    --board: clamp(360px, calc(100svh - 270px), 640px);
+    display: grid;
+    grid-template: 'board moves' auto 'detail moves' 1fr / minmax(0, 1fr) 340px;
+    align-items: start;
+    gap: 28px;
+  }
+
+  .build-paused + .build-columns {
+    --board: clamp(360px, calc(100svh - 346px), 640px);
+  }
+
+  .build-moves,
+  .build-detail {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .build-moves {
+    position: sticky;
+    top: 92px;
+    grid-area: moves;
+    gap: 12px;
+  }
+
+  .build-moves .moves {
+    max-height: calc(100svh - 160px);
+  }
+
+  .build-board {
+    grid-area: board;
+    justify-self: center;
+    width: min(var(--board), 100%);
+  }
+
+  .build-board .session-board {
+    width: 100%;
+  }
+
+  .build-controls {
+    gap: 8px 16px;
+    padding: 14px 0 0;
+  }
+
+  .build-controls > div:not(.build-brushes) {
+    display: flex;
+    gap: 8px;
+  }
+
+  .build-controls .session-icon-btn {
+    flex: none;
+    width: 48px;
+    min-height: 48px;
+  }
+
+  .build-controls .session-btn {
+    padding: 0 14px;
+  }
+
+  .build-detail {
+    grid-area: detail;
+    gap: 24px;
+  }
+
+  .build-detail > section + section {
+    padding-top: 20px;
+    border-top: 1px solid var(--session-line);
+  }
+
+  .puzzles {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 56px;
+  }
+
+  .puzzle-side {
+    gap: 32px;
+    max-width: 460px;
+    padding: 0;
+  }
+
+  .puzzle-side .session-prompt h2 {
+    font-size: 34px;
+  }
+
+  .puzzle-settings {
+    padding-top: 24px;
+    border-top: 1px solid var(--session-line);
+  }
+
+  .progress {
+    gap: 36px;
+  }
+
+  .progress section > h2 {
+    font-size: 20px;
+  }
+
+  .progress-main > h1 {
+    font-size: 48px;
+    letter-spacing: -0.02em;
+  }
+
+  .progress .mastery-bar {
+    height: 16px;
+  }
+
+  .progress-split.is-separated {
+    padding-top: 28px;
+  }
+
+  .progress-figures {
+    flex-direction: column;
+  }
+
+  .progress-figures > div {
+    flex: none;
+  }
+
+  .progress-figures strong {
+    font-size: 34px;
+  }
+
+  .chart {
+    height: 160px;
+  }
+
+  .upcoming {
+    height: 190px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .build-columns {
+    grid-template: 'moves board detail' auto / minmax(0, 480px) min(var(--board), calc(100% - 616px)) minmax(0, 480px);
+    justify-content: center;
+  }
+
+  .build-board {
+    position: sticky;
+    top: 92px;
+    width: 100%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .train-miss-shake {
     animation: none;
   }
 
-  .session-progress > div {
+  .session-progress > div,
+  .engine-bar > div {
     transition: none;
   }
 }

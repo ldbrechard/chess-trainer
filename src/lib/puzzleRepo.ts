@@ -19,7 +19,7 @@ export async function doesAnyPuzzleExistForOpeningTag(tag: string): Promise<bool
     .not('OpeningTags', 'is', null)
     .ilike('OpeningTags', `%${t}%`)
     .limit(1)
-  if (error) return false
+  if (error) throw new Error(`Supabase puzzles query failed: ${error.message}`)
   return Array.isArray(data) && data.length > 0
 }
 

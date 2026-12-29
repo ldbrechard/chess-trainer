@@ -1,4 +1,4 @@
-import { Flame, GitBranch, Sun } from 'lucide-react'
+import { ChartColumn, Flame, GitBranch, Sun, Zap } from 'lucide-react'
 
 import appIcon from '../../../assets/icon.png'
 import { LastSyncLabel } from '../../../components/SyncCloudIndicator'
@@ -13,6 +13,8 @@ function useNavItems() {
   return [
     { page: 'home', label: t({ en: 'Today', fr: "Aujourd'hui" }), Icon: Sun },
     { page: 'repertoires', label: t({ en: 'Repertoires', fr: 'Répertoires' }), Icon: GitBranch },
+    { page: 'puzzles', label: 'Puzzles', Icon: Zap },
+    { page: 'progress', label: t({ en: 'Progress', fr: 'Progrès' }), Icon: ChartColumn },
   ] as const
 }
 

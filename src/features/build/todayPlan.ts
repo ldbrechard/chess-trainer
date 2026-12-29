@@ -1,19 +1,23 @@
+import { Chess } from 'chess.js'
 import type { Key } from 'chessground/types'
 
 import { decodeParentKey, isAcquired, splitFsrsQueue, summarizeMastery, type MasterySummary } from '../../db/fsrsRepo'
 import type { Move, Side, StoredFsrsCard, TrainRunRecord } from '../../db/schema'
 import { dayKeyFromTimestamp } from '../../db/trainStatsRepo'
-import { computeMainLineTerminalFen, computeTrainPositionsForRepertoire, sanToMoveKeys } from './buildHelpers'
+import { computeMainLine, computeTrainPositionsForRepertoire, sanToMoveKeys } from './buildHelpers'
+import { numberedLine } from './notation'
 import { describeMisses, type ReportedMiss } from './trainReport'
 import type { TrainPosition } from './trainSession'
 
 const STUBBORN_WINDOW_DAYS = 30
 const STUBBORN_MIN_MISSES = 2
 const STUBBORN_MAX_SHOWN = 3
+const FIRST_MOVES_SHOWN = 6
 
 export type RepertoireInput = {
   id: string
   title: string
+  description?: string
   side: Side
   /** Day of the first review: today's quota of new positions depends on it. */
   fsrsFirstDayKey: string | undefined
@@ -24,9 +28,13 @@ export type RepertoireInput = {
 export type RepertoireDay = {
   id: string
   title: string
+  description?: string
   side: Side
   /** End of the main line, for the thumbnail. */
   fen: string
+  /** « 1. e4 e5 2. Nf3 » */
+  firstMoves: string
+  moveCount: number
   /** Positions where it is the user's turn. */
   positions: number
   mastery: MasterySummary
@@ -47,7 +55,8 @@ export type TodayPlan = {
   dayKey: string
   /** Consecutive days with training. */
   streak: number
-  repertoireCount: number
+  /** All of them, even without any move. */
+  repertoires: RepertoireDay[]
   /** Repertoires with something to do today, in the order offered. */
   ready: RepertoireDay[]
   /** Repertoires with positions, but nothing to do today. */
@@ -82,11 +91,15 @@ function planRepertoire(rep: RepertoireInput, now: Date): RepertoireDay {
     }
   }
 
+  const mainLine = computeMainLine(rep.moves)
   return {
     id: rep.id,
     title: rep.title,
+    description: rep.description,
     side: rep.side,
-    fen: computeMainLineTerminalFen(rep.moves),
+    fen: mainLine.at(-1)?.fen ?? new Chess().fen(),
+    firstMoves: numberedLine(mainLine.slice(0, FIRST_MOVES_SHOWN).map(({ notation }) => ({ notation }))),
+    moveCount: rep.moves.length,
     positions: trainPositions.length,
     mastery,
     reviews: due.length,
@@ -139,12 +152,13 @@ export function buildTodayPlan({
   streak: number
   now: Date
 }): TodayPlan {
-  const days = repertoires.map((rep) => planRepertoire(rep, now)).filter((day) => day.positions > 0)
+  const all = repertoires.map((rep) => planRepertoire(rep, now))
+  const days = all.filter((day) => day.positions > 0)
   const ready = days.filter((day) => day.first != null).sort((a, b) => b.reviews - a.reviews)
   return {
     dayKey: dayKeyFromTimestamp(now.getTime()),
     streak,
-    repertoireCount: repertoires.length,
+    repertoires: all,
     ready,
     rest: days.filter((day) => day.first == null),
     reviews: ready.reduce((sum, day) => sum + day.reviews, 0),

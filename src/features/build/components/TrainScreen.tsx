@@ -3,7 +3,7 @@ import { Flame, Lightbulb, Pause, RotateCcw, Settings, X } from 'lucide-react'
 
 import type { Move, Side } from '../../../db/schema'
 import { useI18n } from '../../../i18n'
-import { formatMoveWithNag, moveNumberPrefix } from '../MoveTreeView'
+import { formatMoveWithNag, moveNumberPrefix } from '../notation'
 import { isPending, remainingCount, type TrainSession } from '../trainSession'
 
 /** Result of the move just played, shown until the next question. */

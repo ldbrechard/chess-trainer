@@ -4,11 +4,9 @@ import { describe, expect, it } from 'vitest'
 import type { Move } from '../../db/schema'
 import {
   compareRepertoiresByLastTrainDesc,
-  computeMainLineTerminalFen,
-  computeMaxDepthForRepertoire,
+  computeMainLine,
   computeTrainPositionsForRepertoire,
   expectedTrainReplies,
-  formatDurationMs,
   lineToPgnMoves,
   pvUciToSanLine,
   sanToMoveKeys,
@@ -44,18 +42,8 @@ describe('computeTrainPositionsForRepertoire', () => {
   })
 })
 
-describe('depth / main line / replies', () => {
-  it('computes max depth along ancestry', () => {
-    const moves = [
-      move({ id: 'a', notation: 'e4', fen: 'f1', parentId: null }),
-      move({ id: 'b', notation: 'e5', fen: 'f2', parentId: 'a' }),
-      move({ id: 'c', notation: 'Nf3', fen: 'f3', parentId: 'b' }),
-    ]
-    expect(computeMaxDepthForRepertoire(moves)).toBe(3)
-  })
-
-  it('follows main-line flags for terminal fen', () => {
-    const start = new Chess().fen()
+describe('main line / replies', () => {
+  it('follows main-line flags', () => {
     const e4 = move({
       id: 'e4',
       notation: 'e4',
@@ -69,8 +57,9 @@ describe('depth / main line / replies', () => {
       fen: 'rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1',
       parentId: null,
     })
-    expect(computeMainLineTerminalFen([d4, e4])).toBe(e4.fen)
-    expect(computeMainLineTerminalFen([])).toBe(start)
+    const e5 = move({ id: 'e5', notation: 'e5', fen: 'x', parentId: 'e4' })
+    expect(computeMainLine([d4, e5, e4])).toEqual([e4, e5])
+    expect(computeMainLine([])).toEqual([])
   })
 
   it('filters expected replies when mainLineOnly', () => {
@@ -84,11 +73,6 @@ describe('depth / main line / replies', () => {
 })
 
 describe('formatting helpers', () => {
-  it('formats durations as m:ss', () => {
-    expect(formatDurationMs(0)).toBe('0:00')
-    expect(formatDurationMs(65_000)).toBe('1:05')
-  })
-
   it('formats a line as PGN tokens', () => {
     expect(
       lineToPgnMoves([
@@ -107,11 +91,13 @@ describe('formatting helpers', () => {
     expect(sorted.map((r) => r.lastTrainDayKey)).toEqual(['2024-02-01', '2024-01-01', undefined])
   })
 
-  it('does not throw when replaying a stale PV on a new FEN (chess.js throws on illegal moves)', () => {
+  it('writes an engine line with move numbers, White or Black first', () => {
     const afterE4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1'
-    // PV from the starting position, applied after 1.e4 → first ply already played / illegal.
-    expect(() => pvUciToSanLine(afterE4, ['e2e4', 'e7e5', 'g1f3'])).not.toThrow()
-    expect(pvUciToSanLine(afterE4, ['e2e4', 'e7e5', 'g1f3'])).toBe('e2e4 e7e5 g1f3')
+    expect(pvUciToSanLine(new Chess().fen(), ['e2e4', 'e7e5', 'g1f3'])).toBe('1. e4 e5 2. Nf3')
+    expect(pvUciToSanLine(afterE4, ['e7e5', 'g1f3', 'b8c6'], 2)).toBe('1... e5 2. Nf3')
+    expect(pvUciToSanLine('8/1P5k/8/8/8/8/8/K7 w - - 0 1', ['b7b8n'])).toBe('1. b8=N')
+    // A line left from the previous position.
+    expect(pvUciToSanLine(afterE4, ['e2e4', 'e7e5'])).toBe('')
   })
 })
 

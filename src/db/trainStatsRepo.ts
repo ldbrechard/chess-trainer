@@ -109,10 +109,10 @@ export function firstTryRate(run: Pick<TrainRunRecord, 'totalPositions' | 'faile
 }
 
 export async function computeAggregateStats(filter: { repertoireId: string | 'all' }): Promise<TrainAggregateStats> {
-  const runs = await listTrainRuns({ repertoireId: filter.repertoireId })
-  if (runs.length === 0) {
-    return { totalRuns: 0, totalMovesPlayed: 0, avgSuccessRatePerRun: null }
-  }
+  return aggregateRuns(await listTrainRuns({ repertoireId: filter.repertoireId }))
+}
+
+export function aggregateRuns(runs: readonly TrainRunRecord[]): TrainAggregateStats {
   const totalMovesPlayed = runs.reduce((s, r) => s + r.movesPlayed, 0)
   const rates = runs.map(firstTryRate).filter((x): x is number => x != null)
   const avgSuccessRatePerRun = rates.length ? rates.reduce((a, b) => a + b, 0) / rates.length : null
@@ -126,13 +126,16 @@ export async function computeMovesPerDayLastDays(
   filter: { repertoireId: string | 'all' },
   numDays = 21,
 ): Promise<DayMoveCount[]> {
-  const runs = await listTrainRuns({ repertoireId: filter.repertoireId })
+  return movesPerDay(await listTrainRuns({ repertoireId: filter.repertoireId }), numDays, new Date())
+}
+
+export function movesPerDay(runs: readonly TrainRunRecord[], numDays: number, now: Date): DayMoveCount[] {
   const byDay = new Map<string, number>()
   for (const r of runs) {
     byDay.set(r.dayKey, (byDay.get(r.dayKey) ?? 0) + r.movesPlayed)
   }
   const out: DayMoveCount[] = []
-  const start = new Date()
+  const start = new Date(now)
   start.setHours(0, 0, 0, 0)
   start.setDate(start.getDate() - (numDays - 1))
   for (let i = 0; i < numDays; i++) {

@@ -58,15 +58,16 @@ Résultat :
 - Création d’une ligne dans `repertoires`
 - Redirection vers l’écran **Build** du répertoire nouvellement créé.
 
-### 3) Écran Build (éditeur d’arbre)
-Composants requis (v1) :
-- **Board** interactif (déplacements légaux)
-- **Breadcrumb / chemin** depuis la racine (liste des coups joués)
-- **Navigation** :
-  - bouton **Back** (revenir au parent)
-  - liste des **variantes disponibles** depuis la position courante (coups enfants)
-  - clic sur une variante → la jouer (charger la branche)
-- **Panneau “Répertoire”** : titre + side + position courante (FEN)
+### 3) Écran Build (`BuildScreen`)
+Trois colonnes sur ordinateur ; sur téléphone, l’échiquier reste en place et trois onglets (Coups, Note, Moteur) défilent dessous.
+
+- **Coups** (`MoveList`, lignes calculées par `moveRows.ts`) : la ligne principale, un coup blanc et un coup noir par ligne. Chaque variante est repliée sous le coup qu’elle remplace, avec son nombre de coups. Celles qui mènent à la position affichée se déplient seules.
+  - Bouton « … » d’une variante : Promouvoir (en faire la ligne principale), Monter (seulement si elle n’est pas déjà la première variante), Copier (PGN), Supprimer (avec confirmation).
+- **Échiquier** : début, précédent, suivant, fin, retourner ; flèches et cercles (vert, rouge, bleu), gardés en mémoire jusqu’à la fermeture de l’app. Au clavier : flèches gauche et droite.
+- **Note** (`MoveNote`) : signe (`!`, `?`, `!?`, puis « Autre… ») et commentaire du coup affiché, enregistrés pendant la frappe. Changer de coup ou de page enregistre d’abord ce qui vient d’être tapé.
+- **Moteur** : voir `07_stockfish_evaluation.md`. **Parties Lichess** : voir `05_lichess_integration.md`.
+- **Réviser cette variante** : les positions à connaître à partir du coup affiché ; s’il n’en reste aucune après lui, à partir du début de sa variante (`reviewStart`). Au départ : « Tout réviser ».
+- Bouton « … » de la page : autre entraînement, puzzles depuis cette position, copier la ligne, réglages, renommer, exporter, partager, supprimer.
 
 ## Règles métier (v1)
 

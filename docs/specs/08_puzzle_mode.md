@@ -2,67 +2,31 @@
 
 ## Goal
 
-Offer puzzle training linked to the currently selected repertoire variant, using Lichess opening tags as the puzzle matching key.
-Only **useful tags** (known to exist in `puzzles_v2`) are retained by the matching pipeline.
+Offer puzzles that come from the openings of a repertoire, using Lichess opening tags as the matching key.
+Only **useful tags** (known to exist in `puzzles_v2`) are kept.
 
 ## User Flow
 
-1. User is in session view and clicks `Puzzles`.
-2. A single popup appears:
-   - an "Ouvertures detectees" box listing detected opening tags,
-   - fixed scope notice: `Variante actuelle`,
-   - actions: `Demarrer` / `Annuler`.
-3. On start, puzzle mode launches with:
-   - puzzle board,
-   - difficulty filter buttons (`Facile`, `Moyen`, `Difficile`),
-   - `Puzzle suivant`,
-   - `Montrer le coup` (green arrow hint),
-   - clickable session history chips (green check / red cross).
+1. The user opens the `Puzzles` tab. The series starts at once, on the repertoire opened last (or the first one with moves).
+2. "Ouvertures de" changes the repertoire, "Facile / Moyen / Difficile" the difficulty (kept in localStorage).
+3. From Build, the "…" menu opens the puzzles of the position shown: only the lines that go through this move are used.
+
+The series stays open while other pages are shown (`usePuzzles` lives in `BuildMode`).
 
 ## Opening Tag Selection Algorithm
 
-Input: currently selected position in move tree.
+`findOpeningTags` (`puzzleOpenings.ts`):
 
-### Useful vs. non-useful tags
+1. List the lines of the repertoire, from the start to each last move (40 at most).
+2. Ask Lichess for each line (`play=` parameter, one request per line, 4 at a time): it answers with the last named opening of the line.
+3. Turn the name into a tag: no diacritics, `_` between words.
+4. Keep the nearest useful tag:
+   - from the curated list first (`puzzleOpeningTags.ts`),
+   - otherwise from the database, removing the trailing `_...` part until puzzles exist,
+   - otherwise the line is ignored.
+5. Sort the tags, most frequent first.
 
-- A "useful tag" is a tag present in the curated useful-tag list built from puzzle DB counts.
-- Any detected opening not in that list is considered non-useful.
-- Non-useful tags are normalized to the nearest useful ancestor tag (by removing trailing `_...` segments).
-- If no useful ancestor exists, the tag is discarded.
-- The current implementation also performs a live fallback check in puzzle DB:
-  - if a tag is not in the curated static list, it is tested against DB (`count > 0` equivalent),
-  - if it exists in DB, it is treated as useful even when absent from the static subset.
-
-### 1) Current position without direct opening
-
-If the selected position has no useful opening from Lichess Explorer:
-
-- walk upward through parent positions,
-- stop at the first ancestor with a **useful** opening,
-- use that single latest known useful tag.
-
-### 2) Current position with an opening
-
-If the selected position has a useful opening:
-
-- traverse each descendant branch from that position,
-- continue while:
-  - there are moves, and
-  - positions still have a useful opening tag,
-- collect **all useful tags encountered in descendants** (not only branch last tags),
-- include the current position useful tag itself,
-- final tag set = union of all collected useful tags.
-
-### Implementation Notes
-
-- Opening source: `https://explorer.lichess.ovh/lichess` with `moves=0`.
-- Normalize opening names to canonical tags by:
-  - removing diacritics,
-  - replacing non-alphanumeric groups with `_`,
-  - trimming `_`.
-- Normalize canonical tags to useful tags before using them for puzzle lookup.
-- Use cached opening results per FEN during a session.
-- Cap deep branch exploration to avoid excessive API calls.
+Names are cached until the app is closed; failures are not.
 
 ## Puzzle Selection Rules
 
@@ -75,19 +39,17 @@ If the selected position has a useful opening:
 
 ## Session Result Rules
 
-- Wrong move does **not** auto-skip to next puzzle.
-- User may retry until solved.
-- If puzzle was ever failed, result stays failed (red cross), even if later solved.
-- Using `Montrer le coup` marks puzzle as failed immediately, but user can continue.
-- History chips are clickable to jump back to a played puzzle.
-- Replaying past puzzle does not create duplicate chip.
-- Progress frontier is preserved:
-  - jumping back and replaying puzzle `N` continues next on first unseen frontier (e.g. to `N+2` if already progressed).
+The rules are in `puzzleSession.ts` (no React, tested).
 
-## UI/UX Details
+- A wrong move does **not** skip to the next puzzle: the user may retry until solved.
+- A puzzle missed once stays missed, even if solved later. "Montrer le coup" and leaving an unsolved puzzle count as missed.
+- Any checkmate is accepted, even if it is not the move of the solution.
+- Results are clickable, to see a puzzle again. It never changes its result, and "Puzzle suivant" goes back to the first puzzle never seen.
+- After the last puzzle: "Serie terminee", then a new series.
 
-- Hint display = green arrow auto-shape on board (no textual solution popup).
-- Session timer:
-  - current puzzle elapsed time,
-  - session average puzzle duration.
+## UI/UX Details (`PuzzlesScreen`)
 
+- "Montrer le coup": violet arrow on the board, and the move in the title. The user can play it to see what follows.
+- Once solved: the whole line.
+- Every problem has its own message, with an action when there is one: no moves, no Lichess token, no cloud, no known opening, no puzzle (sign in when signed out), Lichess or cloud failure (try again).
+- No timer.
