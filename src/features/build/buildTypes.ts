@@ -3,7 +3,7 @@ import type { Move, Repertoire } from '../../db/schema'
 
 export type Toast = { type: 'info' | 'error'; message: string } | null
 export type Mode = 'build' | 'train' | 'puzzle'
-export type TrainRunKind = 'full' | 'selection' | 'failed' | 'random' | 'fsrs'
+export type TrainRunKind = 'full' | 'selection' | 'random' | 'fsrs'
 export type View = 'home' | 'session'
 export type RepertoireCounts = Record<string, number>
 export type RepertoireMastery = Record<string, number>
@@ -30,13 +30,6 @@ export type Modal =
       maxCount: number
       hasSelection: boolean
       selectionMaxCount: number
-    }
-  | {
-      kind: 'trainSummary'
-      totalPositions: number
-      passed: number
-      failed: number
-      failedPositions: Array<string | null>
     }
   | {
       kind: 'puzzleStart'

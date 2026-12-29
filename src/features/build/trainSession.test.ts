@@ -17,8 +17,8 @@ import {
 } from './trainSession'
 
 const good = (s: TrainSession, p: TrainPosition) => completePosition(s, p).session
-const miss = (s: TrainSession, p: TrainPosition) => helpPosition(s, p, true).session
-const hint = (s: TrainSession, p: TrainPosition) => helpPosition(s, p, false).session
+const miss = (s: TrainSession, p: TrainPosition, played = 'h3') => helpPosition(s, p, played).session
+const hint = (s: TrainSession, p: TrainPosition) => helpPosition(s, p, null).session
 
 describe('queue', () => {
   it('asks each position once, in order, and ends when the list is empty', () => {
@@ -32,14 +32,14 @@ describe('queue', () => {
     }
     expect(asked).toEqual(['a', null, 'b'])
     expect(nextQueuedPosition(s)).toBeUndefined()
-    expect(summarizeTrainSession(s)).toEqual({ total: 3, passed: 3, failed: 0, failedPositions: [] })
+    expect(summarizeTrainSession(s)).toEqual({ total: 3, passed: 3, failed: 0, misses: [] })
   })
 })
 
 describe('mistake', () => {
   it('stays on the position with the answer shown until the right move is played', () => {
     const s = miss(createTrainSession('fsrs', ['a', 'b']), 'a')
-    expect(s.helped).toEqual({ position: 'a', answerShown: true })
+    expect(s.helped).toEqual({ position: 'a', wrongMove: 'h3' })
     expect(nextQueuedPosition(s)).toBe('a')
     expect(remainingCount(s)).toBe(2)
   })
@@ -56,7 +56,7 @@ describe('mistake', () => {
   })
 
   it('keeps bringing it back while it is missed again', () => {
-    let s = good(miss(createTrainSession('failed', ['a']), 'a'), 'a')
+    let s = good(miss(createTrainSession('random', ['a']), 'a'), 'a')
     s = good(miss(s, 'a'), 'a')
     expect(remainingCount(s)).toBe(1)
     expect(remainingCount(good(s, 'a'))).toBe(0)
@@ -64,9 +64,9 @@ describe('mistake', () => {
 
   it('counts and rates only the first attempt', () => {
     const start = createTrainSession('fsrs', ['a', 'b', 'c'])
-    const first = helpPosition(start, 'a', true)
+    const first = helpPosition(start, 'a', 'h3')
     expect(first.rating).toBe('again')
-    expect(helpPosition(first.session, 'a', true).rating).toBeNull()
+    expect(helpPosition(first.session, 'a', 'h4').rating).toBeNull()
     const corrected = completePosition(first.session, 'a')
     expect(corrected.rating).toBeNull()
     const b = completePosition(corrected.session, 'b')
@@ -77,25 +77,44 @@ describe('mistake', () => {
       total: 3,
       passed: 2,
       failed: 1,
-      failedPositions: ['a'],
+      misses: [{ position: 'a', playedMove: 'h3' }],
     })
+  })
+})
+
+describe('wrong move', () => {
+  it('shows the last one, and keeps the first one for the summary', () => {
+    let s = miss(miss(createTrainSession('fsrs', ['a', 'b']), 'a', 'h3'), 'a', 'h4')
+    expect(s.helped).toEqual({ position: 'a', wrongMove: 'h4' })
+    s = good(good(s, 'a'), 'b')
+    s = good(miss(s, 'a', 'g4'), 'a')
+    expect(summarizeTrainSession(s).misses).toEqual([{ position: 'a', playedMove: 'h3' }])
+  })
+
+  it('is kept when it comes after a hint', () => {
+    const s = miss(hint(createTrainSession('fsrs', ['a']), 'a'), 'a', 'h3')
+    expect(summarizeTrainSession(s).misses).toEqual([{ position: 'a', playedMove: 'h3' }])
   })
 })
 
 describe('hint', () => {
   it('rates the position "again" as soon as it is used, and brings it back', () => {
-    const step = helpPosition(createTrainSession('fsrs', ['a']), 'a', false)
+    const step = helpPosition(createTrainSession('fsrs', ['a']), 'a', null)
     expect(step.rating).toBe('again')
-    expect(step.session.helped).toEqual({ position: 'a', answerShown: false })
+    expect(step.session.helped).toEqual({ position: 'a', wrongMove: null })
     const played = completePosition(step.session, 'a')
     expect(played.rating).toBeNull()
     expect(remainingCount(played.session)).toBe(1)
-    expect(summarizeTrainSession(played.session)).toMatchObject({ passed: 0, failed: 1 })
+    expect(summarizeTrainSession(played.session)).toMatchObject({
+      passed: 0,
+      failed: 1,
+      misses: [{ position: 'a', playedMove: null }],
+    })
   })
 
   it('does not hide an answer already shown', () => {
     const s = hint(miss(createTrainSession('fsrs', ['a']), 'a'), 'a')
-    expect(s.helped?.answerShown).toBe(true)
+    expect(s.helped?.wrongMove).toBe('h3')
   })
 })
 

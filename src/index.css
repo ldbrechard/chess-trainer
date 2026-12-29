@@ -337,3 +337,517 @@ code {
 .repertoire-preview coords {
   display: none;
 }
+
+/* Training session: question, correction and end screens. Full window, no top bar nor side menu. */
+.session-screen {
+  --session-line: #dfdbec;
+  --session-tint: #efecfb;
+  --session-wrong: #b8400a;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background: #ffffff;
+  color: var(--text-h);
+  color-scheme: light;
+  font-family: 'Manrope', var(--sans);
+  font-size: 16px;
+  line-height: 1.5;
+  letter-spacing: normal;
+  text-align: left;
+}
+
+.session-screen h1 {
+  margin: 0;
+  font-family: inherit;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.session-screen h2 {
+  margin: 0;
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: normal;
+}
+
+.session-screen ul,
+.session-screen ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-screen button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.session-btn,
+.session-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  box-sizing: border-box;
+  border: 1px solid var(--session-line);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--text-h);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.session-btn {
+  padding: 0 20px;
+}
+
+.session-icon-btn {
+  width: 48px;
+  flex-shrink: 0;
+}
+
+.session-btn:hover:not(:disabled),
+.session-icon-btn:hover:not(:disabled) {
+  background: var(--session-tint);
+}
+
+.session-btn:disabled,
+.session-link-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.session-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.session-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px;
+}
+
+.session-progress {
+  flex: 1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--session-line);
+}
+
+.session-progress > div {
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+
+.session-count {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.session-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* On a short phone the board leaves room for the text. */
+.session-board {
+  width: min(100%, 52svh);
+  margin: 0 auto;
+}
+
+/* Letters and digits in the corner of each square: the board touches the edges of a phone screen. */
+.session-board .cg-wrap coords {
+  opacity: 1;
+  font-weight: 700;
+}
+
+.session-screen .session-board .cg-wrap coords coord {
+  color: #4a3a26;
+}
+
+.session-board .cg-wrap coords.files {
+  bottom: 1px;
+  left: 0;
+  height: auto;
+}
+
+.session-board .cg-wrap coords.files coord {
+  flex: 1 1 0;
+  padding-right: 3px;
+  text-align: right;
+}
+
+.session-board .cg-wrap coords.ranks {
+  top: 1px;
+  left: 3px;
+}
+
+.session-board .cg-wrap coords.ranks coord {
+  flex: 1 1 0;
+  transform: none;
+}
+
+/* Arrows and rings carry the answer here: stronger than chessground's 0.6. */
+.session-screen svg.cg-shapes {
+  opacity: 0.85;
+}
+
+.session-side {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 20px 0;
+}
+
+.session-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.session-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-h);
+}
+
+.session-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.session-prompt p {
+  color: var(--text);
+  font-size: 17px;
+}
+
+.session-prompt .session-wrong {
+  color: var(--session-wrong);
+}
+
+.session-note {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--session-tint);
+  white-space: pre-wrap;
+}
+
+.session-note strong {
+  display: block;
+  color: var(--primary);
+  font-size: 14px;
+}
+
+.session-path {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--session-line);
+}
+
+.session-path-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 16px;
+}
+
+.session-path-head h2 {
+  font-size: 16px;
+}
+
+.session-path ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.session-path li {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--session-tint);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.session-position-note {
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+/* On a phone the buttons stay under the thumb, whatever the length of the note. */
+.session-actions {
+  order: 1;
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  gap: 10px;
+  margin: auto -20px 0;
+  padding: 10px 20px 18px;
+  background: #ffffff;
+}
+
+.session-actions .session-btn {
+  flex: 1;
+  padding: 0 8px;
+}
+
+.session-hero {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.session-hero > div,
+.session-report {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.session-hero > div {
+  gap: 24px;
+  padding: 28px 20px 24px;
+}
+
+.session-hero-text {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.session-hero h1 {
+  color: #ffffff;
+  font-size: 34px;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+
+.session-hero p {
+  color: #dcd6ff;
+  font-size: 17px;
+}
+
+.session-hero .session-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.session-hero .session-btn {
+  min-height: 56px;
+  padding: 0 40px;
+  border: 0;
+  color: var(--primary);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.session-hero button.session-btn:focus-visible {
+  outline-color: #ffffff;
+}
+
+.session-report {
+  gap: 28px;
+  padding: 24px 20px 32px;
+}
+
+.session-report section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.session-report section + section {
+  padding-top: 24px;
+  border-top: 1px solid var(--session-line);
+}
+
+.session-misses {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 20px 40px;
+}
+
+.session-misses li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.session-misses li > div:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.session-misses strong {
+  color: var(--text-h);
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.session-misses .session-wrong {
+  color: var(--session-wrong);
+}
+
+.session-upcoming {
+  display: flex;
+  align-items: flex-end;
+  max-width: 560px;
+}
+
+.session-upcoming li {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-upcoming div {
+  width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--primary);
+}
+
+.session-upcoming span {
+  color: var(--text);
+  font-size: 14px;
+}
+
+@media (min-width: 1024px) {
+  .session-screen .session-prompt h1 {
+    font-size: 34px;
+  }
+
+  .session-bar {
+    gap: 24px;
+    padding: 12px 40px;
+    border-bottom: 1px solid var(--session-line);
+  }
+
+  .session-count {
+    font-size: 16px;
+  }
+
+  .session-main {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 56px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 32px 40px;
+  }
+
+  .session-board {
+    flex-shrink: 0;
+    width: min(660px, 56%, calc(100svh - 140px));
+    margin: 0;
+  }
+
+  .session-side {
+    gap: 28px;
+    max-width: 460px;
+    padding: 0;
+  }
+
+  .session-prompt {
+    gap: 14px;
+  }
+
+  .session-path {
+    padding-top: 16px;
+  }
+
+  .session-actions {
+    order: 0;
+    position: static;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+  }
+
+  .session-actions .session-btn {
+    flex: none;
+    padding: 0 20px;
+  }
+
+  .session-hero > div {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 40px;
+  }
+
+  .session-hero h1 {
+    font-size: 48px;
+  }
+
+  .session-hero p {
+    font-size: 18px;
+  }
+
+  .session-report {
+    gap: 36px;
+    padding: 36px 40px;
+  }
+
+  .session-report h2 {
+    font-size: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .train-miss-shake {
+    animation: none;
+  }
+
+  .session-progress > div {
+    transition: none;
+  }
+}

@@ -44,7 +44,7 @@ import {
 } from '../../db/repertoireRepo'
 import { buildFsrsTrainQueue, recordPositionFsrsReview, summarizeMastery } from '../../db/fsrsRepo'
 import { db } from '../../db/schema'
-import { dayKeyFromTimestamp, insertTrainRun, touchTrainActivityDay } from '../../db/trainStatsRepo'
+import { computeCurrentStreak, dayKeyFromTimestamp, insertTrainRun, touchTrainActivityDay } from '../../db/trainStatsRepo'
 import { exportRepertoireToPgn } from '../../lib/pgnImportExport'
 import { normalizeToUsefulPuzzleTag } from '../../lib/puzzleOpeningTags'
 import { doesAnyPuzzleExistForOpeningTag, fetchPuzzlesByOpeningTags } from '../../lib/puzzleRepo'
@@ -62,7 +62,7 @@ import type { EngineEval } from '../../lib/stockfishClient'
 import { formatEval, StockfishBrowserEngine } from '../../lib/stockfishClient'
 import { ImportRepertoireModal } from '../repertoire/ImportRepertoireModal'
 import { ShareRepertoireModal } from '../repertoire/ShareRepertoireModal'
-import { MoveTreeView, formatMoveWithNag, moveNumberPrefix } from './MoveTreeView'
+import { MoveTreeView } from './MoveTreeView'
 import openingIslandIcon from '../../assets/icon.png'
 import { useDevice } from '../../hooks/useDevice'
 import { useI18n } from '../../i18n'
@@ -98,6 +98,7 @@ import {
   createTrainSession,
   followsLines,
   helpPosition,
+  isPending,
   keepExistingPositions,
   nextLinePosition,
   nextQueuedPosition,
@@ -108,6 +109,7 @@ import {
   type TrainRating,
   type TrainSession,
 } from './trainSession'
+import { describeMisses, summarizeSchedule, type TrainReport } from './trainReport'
 import {
   persistLastOpenedRepertoireId,
   persistPlaybackSettings,
@@ -122,9 +124,12 @@ import { ModalFrame } from './components/ModalFrame'
 import { PuzzleSessionTimer } from './components/PuzzleSessionTimer'
 import { RepertoirePreviewBoard } from './components/RepertoirePreviewBoard'
 import { SettingsPanelBody, SettingsPopup } from './components/SettingsPanel'
-import { SummaryBlock } from './components/SummaryBlock'
+import { TrainScreen, type TrainOutcome } from './components/TrainScreen'
+import { TrainSummaryScreen } from './components/TrainSummaryScreen'
 
 const ANNOTATION_BRUSH_CYCLE = ['green', 'red', 'blue'] as const satisfies readonly AnnotationBrush[]
+const NO_SHAPES: DrawShape[] = []
+const NO_DESTS = new Map<Key, Key[]>()
 const STOCKFISH_VERSION_LABEL = 'Stockfish 17.1'
 
 /** Rose–violet callout for in-progress / paused training (web Home + Build). */
@@ -203,9 +208,13 @@ export function BuildMode() {
   const [trainRunActive, setTrainRunActive] = useState(false)
   const [trainRunSuspended, setTrainRunSuspended] = useState(false)
   const suspendedResumeNodeIdRef = useRef<string | null>(null)
+  /** Position the board is being taken to, move by move; `undefined` when it is not moving. */
+  const replayTargetRef = useRef<TrainPosition | undefined>(undefined)
   const [trainSession, setTrainSession] = useState<TrainSession | null>(null)
   const [trainCombo, setTrainCombo] = useState(0)
   const [trainMissPulse, setTrainMissPulse] = useState(false)
+  const [trainOutcome, setTrainOutcome] = useState<TrainOutcome | null>(null)
+  const [trainReport, setTrainReport] = useState<TrainReport | null>(null)
   const [hintStep, setHintStep] = useState<0 | 1 | 2>(0)
   const [replayingSequence, setReplayingSequence] = useState(false)
   const [randomCountDraft, setRandomCountDraft] = useState(10)
@@ -311,24 +320,27 @@ export function BuildMode() {
     const keys = sanToMoveKeys(currentFen, move.notation)
     return keys ? { move, ...keys } : null
   }, [currentFen, expectedTrainRepliesList, isUsersTurn, mode, trainFoundAnswerIds])
-  const trainCorrection =
-    trainTarget &&
-    !replayingSequence &&
-    trainSession?.helped?.answerShown &&
-    trainSession.helped.position === currentNodeId
-      ? trainTarget
-      : null
-  const correctionFrom = trainCorrection?.from
-  const correctionTo = trainCorrection?.to
+  const trainHelp =
+    trainTarget && !replayingSequence && trainSession?.helped?.position === currentNodeId ? trainSession.helped : null
+  const trainWrongMove = trainHelp?.wrongMove ?? null
+  const shownFrom = trainWrongMove != null || hintStep > 0 ? trainTarget?.from : undefined
+  const shownTo = trainWrongMove != null || hintStep === 2 ? trainTarget?.to : undefined
+  /** After a mistake, an arrow for each move; for a hint, a ring on the piece, then on its square too. */
   const trainAutoShapes = useMemo((): DrawShape[] => {
-    if (!correctionFrom || !correctionTo) return trainGreyAutoShapes
+    const brush = 'sessionRight'
+    if (!shownFrom) return trainGreyAutoShapes
+    if (trainWrongMove == null) {
+      const rings: DrawShape[] = [{ orig: shownFrom, brush }]
+      if (shownTo) rings.push({ orig: shownTo, brush })
+      return [...trainGreyAutoShapes, ...rings]
+    }
+    const played = sanToMoveKeys(currentFen, trainWrongMove)
     return [
       ...trainGreyAutoShapes,
-      { orig: correctionFrom, dest: correctionTo, brush: 'green' as DrawShape['brush'] },
+      ...(played ? [{ orig: played.from, dest: played.to, brush: 'sessionWrong' }] : []),
+      { orig: shownFrom, dest: shownTo, brush },
     ]
-  }, [correctionFrom, correctionTo, trainGreyAutoShapes])
-  const hintSelectedSquare =
-    hintStep === 1 ? trainTarget?.from ?? null : hintStep === 2 ? trainTarget?.to ?? null : null
+  }, [currentFen, shownFrom, shownTo, trainGreyAutoShapes, trainWrongMove])
   const boardOrientation: 'white' | 'black' = flipBoard
     ? activeRepertoire?.side === 'black'
       ? 'white'
@@ -583,6 +595,7 @@ export function BuildMode() {
       setTrainRunActive(false)
       setTrainRunSuspended(false)
       setTrainSession(null)
+      setTrainReport(null)
       setHintStep(0)
       setSettingsOpen(false)
       setFlipBoard(false)
@@ -607,6 +620,7 @@ export function BuildMode() {
       setTrainRunActive(false)
       setTrainRunSuspended(false)
       setTrainSession(null)
+      setTrainReport(null)
       setHintStep(0)
       setSettingsOpen(false)
       setFlipBoard(false)
@@ -809,13 +823,13 @@ export function BuildMode() {
   }, [activeRepertoireId, refreshChildren])
 
   const replayToPositionId = useCallback(
-    async (posId: string | null) => {
+    async (posId: string | null, animated = playbackSettings.replayMoves) => {
       if (!activeRepertoireId) return
       if (posId == null) {
         await goToRoot()
         return
       }
-      if (!playbackSettings.replayMoves) {
+      if (!animated) {
         const nextPath: Move[] = []
         let cur: Move | undefined = movesById.get(posId)
         while (cur) {
@@ -833,6 +847,7 @@ export function BuildMode() {
       }
 
       setReplayingSequence(true)
+      replayTargetRef.current = posId
       try {
         const nextPath: Move[] = []
         let cur: Move | undefined = movesById.get(posId)
@@ -860,6 +875,7 @@ export function BuildMode() {
 
         await refreshChildren(activeRepertoireId, posId)
       } finally {
+        replayTargetRef.current = undefined
         setReplayingSequence(false)
       }
     },
@@ -868,7 +884,7 @@ export function BuildMode() {
 
   const suspendTrainRun = useCallback(() => {
     if (!trainRunActive) return
-    suspendedResumeNodeIdRef.current = currentNodeId
+    suspendedResumeNodeIdRef.current = replayTargetRef.current === undefined ? currentNodeId : replayTargetRef.current
     setTrainRunSuspended(true)
     setTrainRunActive(false)
     setMode('build')
@@ -885,14 +901,22 @@ export function BuildMode() {
 
   const finishTrainRun = useCallback(
     async (session: TrainSession, lastRating?: Promise<void>) => {
-      if (!activeRepertoireId) return
-      const { total, passed, failed, failedPositions } = summarizeTrainSession(session)
+      if (!activeRepertoireId || !activeRepertoire) return
+      const { total, passed, failed, misses } = summarizeTrainSession(session)
+      const report: TrainReport = {
+        title: activeRepertoire.title,
+        side: activeRepertoire.side,
+        total,
+        passed,
+        misses: describeMisses(misses, allMoves, trainMainLineOnly),
+        schedule: null,
+      }
       setTrainRunSuspended(false)
       setTrainRunActive(false)
       setTrainSession(null)
       setMode('build')
       setHintStep(0)
-      setModal({ kind: 'trainSummary', totalPositions: total, passed, failed, failedPositions })
+      setTrainReport(report)
       try {
         await lastRating
         await insertTrainRun({
@@ -903,14 +927,22 @@ export function BuildMode() {
           passed,
           failed,
           movesPlayed: trainMovesPlayedRef.current,
+          misses: misses.map((m) => ({ positionId: m.position, playedMove: m.playedMove })),
         })
+        const schedule = summarizeSchedule({
+          cards: await db.fsrsCards.where('repertoireId').equals(activeRepertoireId).toArray(),
+          trainPositions,
+          streak: await computeCurrentStreak(),
+          now: new Date(),
+        })
+        setTrainReport((prev) => (prev === report ? { ...report, schedule } : prev))
       } catch {
         /* ignore persistence errors */
       }
       // Home shows what is left for today: it must reflect this run.
       await refreshRepertoireOverview()
     },
-    [activeRepertoireId, refreshRepertoireOverview, setMode],
+    [activeRepertoire, activeRepertoireId, allMoves, refreshRepertoireOverview, setMode, trainMainLineOnly, trainPositions],
   )
 
   const resumeTrainRun = useCallback(async () => {
@@ -935,6 +967,7 @@ export function BuildMode() {
         ? suspendedAt
         : nextLinePosition(session, [], movesById)
     setTrainSession(session)
+    setTrainOutcome(null)
     setTrainRunSuspended(false)
     setTrainRunActive(true)
     setMode('train')
@@ -952,6 +985,8 @@ export function BuildMode() {
       if (session.positions.length === 0) return
       trainMovesPlayedRef.current = 0
       setTrainCombo(0)
+      setTrainOutcome(null)
+      setTrainReport(null)
       setTrainFoundAnswerIds([])
       setTrainGreyAutoShapes([])
       setTrainRunSuspended(false)
@@ -1539,10 +1574,10 @@ export function BuildMode() {
   )
 
   /** A hint or a mistake: the position counts as not known, right away. */
-  const noteTrainHelp = (answerShown: boolean) => {
+  const noteTrainHelp = (wrongMove: string | null) => {
     setTrainCombo(0)
     if (!trainRunActive || !trainSession) return
-    const { session, rating } = helpPosition(trainSession, currentNodeId, answerShown)
+    const { session, rating } = helpPosition(trainSession, currentNodeId, wrongMove)
     setTrainSession(session)
     if (rating) void rateTrainPosition(session.kind, currentNodeId, rating)
   }
@@ -1577,7 +1612,7 @@ export function BuildMode() {
         setTrainMissPulse(true)
         window.setTimeout(() => setTrainMissPulse(false), 450)
         setHintStep(0)
-        noteTrainHelp(true)
+        noteTrainHelp(move.san)
         rejectBoardMove()
       }
 
@@ -1599,11 +1634,16 @@ export function BuildMode() {
       const advance = pickMainLineChild(children)
       if (!advance) rejectBoardMove()
 
-      await selectVariant(advance)
-      if (!trainRunActive || !trainSession) return
+      if (!trainRunActive || !trainSession) {
+        await selectVariant(advance)
+        return
+      }
 
       setBusy(true)
-      if (trainSession.helped?.position !== position) setTrainCombo((x) => x + 1)
+      const helped = trainSession.helped?.position === position
+      setTrainOutcome({ move: advance, depth: path.length, helped, comesBack: helped && isPending(trainSession, position) })
+      await selectVariant(advance)
+      if (!helped) setTrainCombo((x) => x + 1)
       const { session, rating } = completePosition(trainSession, position)
       setTrainSession(session)
       const rated = rating ? rateTrainPosition(session.kind, position, rating) : undefined
@@ -1612,7 +1652,9 @@ export function BuildMode() {
       if (next === undefined) {
         void finishTrainRun(session, rated)
       } else if (!followsLines(session)) {
-        await replayToPositionId(next)
+        // Leave the move on the board for a moment; the session may be suspended in the meantime.
+        await sleep(speedDelay.nextLine)
+        if (useAppShellStore.getState().mode === 'train') await replayToPositionId(next)
       }
     } catch (e) {
       if (isBoardMoveRejected(e)) throw e
@@ -1802,6 +1844,12 @@ export function BuildMode() {
     return movesById.get(currentNodeId) ?? null
   }, [currentNodeId, movesById])
 
+  const trainLastMove = useMemo((): [Key, Key] | null => {
+    const last = path.at(-1)
+    const keys = last ? sanToMoveKeys(path.at(-2)?.fen ?? new Chess().fen(), last.notation) : null
+    return keys ? [keys.from, keys.to] : null
+  }, [path])
+
   const [moveNagDraft, setMoveNagDraft] = useState('')
   const [moveCommentDraft, setMoveCommentDraft] = useState('')
 
@@ -1899,23 +1947,26 @@ export function BuildMode() {
     return () => window.clearTimeout(timer)
   }, [mode, moveCommentDraft, moveNagDraft, saveMoveMeta, selectedMove?.comment, selectedMove?.id, selectedMove?.nag])
 
+  /** The question, the correction and the summary take the whole window. */
+  const inTrainSession = view === 'session' && (trainReport != null || (mode === 'train' && trainSession != null))
+
   return (
     <div
       className={[
         'flex flex-1 flex-col',
-        device.isMobile && view === 'home' ? 'gap-0 py-0' : device.isMobile && mode === 'train' ? 'gap-0 py-0' : 'gap-6 py-8',
-        device.isMobile
-          ? mode === 'build'
-            ? 'px-2 sm:px-4 web-shell'
-            : mode === 'train'
-              ? 'px-0 web-shell'
+        inTrainSession || (device.isMobile && view === 'home') ? 'gap-0 py-0' : 'gap-6 py-8',
+        inTrainSession
+          ? 'web-shell'
+          : device.isMobile
+            ? mode === 'build'
+              ? 'px-2 sm:px-4 web-shell'
               : view === 'home'
                 ? 'px-0 web-shell'
                 : 'px-2 sm:px-4'
-          : 'web-shell pl-[224px] pr-[30px] pt-[82px]',
+            : 'web-shell pl-[224px] pr-[30px] pt-[82px]',
       ].join(' ')}
     >
-      {!device.isMobile ? (
+      {!device.isMobile && !inTrainSession ? (
         <>
           <header className="fixed left-0 right-0 top-0 z-[60] bg-[var(--primary)] px-4 py-2">
             <div className="flex w-full items-center justify-between gap-3 pl-2 pr-1">
@@ -1964,7 +2015,67 @@ export function BuildMode() {
           </aside>
         </>
       ) : null}
-      {view === 'home' ? (
+      {view === 'session' && trainReport ? (
+        <TrainSummaryScreen
+          report={trainReport}
+          onDone={() => {
+            setTrainReport(null)
+            setView('home')
+          }}
+        />
+      ) : view === 'session' && mode === 'train' && trainSession && activeRepertoire ? (
+        <TrainScreen
+          title={activeRepertoire.title}
+          side={activeRepertoire.side}
+          session={trainSession}
+          board={
+            <Board
+              fen={currentFen}
+              dests={isUsersTurn ? dests : NO_DESTS}
+              showDests={showDests}
+              turnColor={turnColor}
+              orientation={boardOrientation}
+              onMove={onBoardMoveTrain}
+              lastMove={trainLastMove}
+              drawableEnabled={showBoardAnnotations}
+              drawableVisible
+              shapes={showBoardAnnotations ? currentShapes : NO_SHAPES}
+              annotationAutoShapes={trainAutoShapes}
+              onShapesChange={(next) => {
+                setShapesByFen((prev) => ({ ...prev, [currentFen]: next }))
+              }}
+              annotationMode={false}
+              touchMoveMode={device.isMobile}
+            />
+          }
+          shaking={trainMissPulse}
+          path={path}
+          isAsking={trainRunActive && expectedTrainRepliesList.length > 0 && !busy && !replayingSequence}
+          target={trainTarget}
+          wrongMove={trainWrongMove}
+          hintStep={hintStep}
+          answersLeft={trainRepliesRemaining}
+          answersFound={trainFoundAnswerIds.length}
+          combo={trainCombo}
+          outcome={trainOutcome}
+          positionNote={showBoardAnnotations ? (selectedMove?.comment?.trim() ?? '') : ''}
+          busy={busy || replayingSequence}
+          onHint={() => {
+            noteTrainHelp(null)
+            setHintStep((prev) => (prev === 0 ? 1 : 2))
+          }}
+          onReplay={() => {
+            setTrainOutcome(null)
+            void replayToPositionId(currentNodeId, true)
+          }}
+          onSuspend={suspendTrainRun}
+          onQuit={() => {
+            suspendTrainRun()
+            setView('home')
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      ) : view === 'home' ? (
         device.isMobile ? (
           <div className="flex min-h-[100svh] flex-1 flex-col overflow-x-hidden bg-[var(--bg)] text-left">
             <header className="sticky top-0 z-[65] flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top,0px))]">
@@ -2837,278 +2948,6 @@ export function BuildMode() {
                 ))}
               </nav>
             </div>
-          ) : mode === 'train' ? (
-            <div className={['w-full', device.isMobile ? 'max-w-none px-0' : 'mx-auto max-w-[980px]'].join(' ')}>
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-3 shadow-[var(--shadow)] sm:p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
-                      {t({ en: 'Train session', fr: "Session d'entraînement" })}
-                    </div>
-                    <div className="mt-0.5 flex min-w-0 items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-[var(--text-h)]">
-                        {activeRepertoire?.title ?? '—'}
-                      </span>
-                      {activeRepertoire?.side ? (
-                        <span
-                          className={[
-                            'h-2.5 w-2.5 shrink-0 rounded-full border',
-                            activeRepertoire.side === 'white'
-                              ? 'border-[var(--border)] bg-white'
-                              : 'border-neutral-700 bg-neutral-900 dark:border-neutral-600 dark:bg-neutral-950',
-                          ].join(' ')}
-                          title={
-                            activeRepertoire.side === 'white'
-                              ? t({ en: 'White', fr: 'Blancs' })
-                              : t({ en: 'Black', fr: 'Noirs' })
-                          }
-                          aria-label={
-                            activeRepertoire.side === 'white'
-                              ? t({ en: 'White', fr: 'Blancs' })
-                              : t({ en: 'Black', fr: 'Noirs' })
-                          }
-                        />
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      className="counter mb-0 text-xs"
-                      onClick={() => {
-                        setView('home')
-                        void refreshRepertoireOverview()
-                      }}
-                    >
-                      {t({ en: 'Home', fr: 'Accueil' })}
-                    </button>
-                    <button
-                      type="button"
-                      className="counter mb-0 text-xs"
-                      onClick={() => {
-                        if (trainRunActive) suspendTrainRun()
-                        else setMode('build')
-                      }}
-                    >
-                      Build
-                    </button>
-                    <button
-                      type="button"
-                      className="counter mb-0 inline-flex h-8 w-8 items-center justify-center !p-0"
-                      aria-label={t({ en: 'Board settings', fr: "Paramètres de l'échiquier" })}
-                      title={t({ en: 'Settings', fr: 'Paramètres' })}
-                      onClick={() => setSettingsOpen(true)}
-                    >
-                      <Settings className="h-4 w-4" strokeWidth={2} aria-hidden />
-                    </button>
-                  </div>
-                </div>
-
-                <div className={['grid gap-3', device.isMobile ? 'grid-cols-1' : 'grid-cols-[minmax(0,1fr)_300px]'].join(' ')}>
-                  <div>
-                    <div className={trainMissPulse ? 'train-miss-shake' : ''}>
-                      <Board
-                        fen={currentFen}
-                        dests={!isUsersTurn ? new Map() : dests}
-                        showDests={showDests}
-                        turnColor={turnColor}
-                        orientation={boardOrientation}
-                        onMove={onBoardMoveTrain}
-                        lastMove={undefined}
-                        selectedSquare={hintSelectedSquare}
-                        drawableEnabled={showBoardAnnotations || trainAutoShapes.length > 0}
-                        drawableVisible={showBoardAnnotations || trainAutoShapes.length > 0}
-                        shapes={currentShapes}
-                        annotationAutoShapes={trainAutoShapes}
-                        onShapesChange={(next) => {
-                          setShapesByFen((prev) => ({ ...prev, [currentFen]: next }))
-                        }}
-                        annotationMode={false}
-                        touchMoveMode={device.isMobile}
-                      />
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        className="counter mb-0 text-xs"
-                        disabled={!trainTarget || replayingSequence || trainCorrection != null}
-                        onClick={() => {
-                          noteTrainHelp(false)
-                          setHintStep((prev) => (prev === 0 ? 1 : prev === 1 ? 2 : 0))
-                        }}
-                      >
-                        {t({ en: 'Hint', fr: 'Indice' })}
-                      </button>
-                      <button
-                        type="button"
-                        className="counter mb-0 text-xs"
-                        disabled={busy}
-                        onClick={() => {
-                          void replayToPositionId(currentNodeId)
-                        }}
-                      >
-                        {t({ en: 'Replay moves', fr: 'Rejouer les coups' })}
-                      </button>
-                      <button
-                        type="button"
-                        className="counter mb-0 text-xs"
-                        disabled={busy || replayingSequence}
-                        onClick={() => suspendTrainRun()}
-                      >
-                        {t({ en: 'Suspend', fr: 'Suspendre' })}
-                      </button>
-                      {!device.isMobile ? (
-                        <div className="ml-auto flex items-center gap-2">
-                          <button
-                            type="button"
-                            className={[
-                              'toggle-switch toggle-switch--sm',
-                              showBoardAnnotations ? 'is-on' : '',
-                            ].join(' ')}
-                            role="switch"
-                            aria-checked={showBoardAnnotations}
-                            aria-label={t({ en: 'Show board annotations', fr: "Afficher les annotations sur l'échiquier" })}
-                            onClick={() => setShowBoardAnnotations((v) => !v)}
-                          >
-                            <span className="toggle-thumb" />
-                          </button>
-                          <span className="text-[11px] uppercase tracking-wide opacity-60">
-                            {t({ en: 'Annotations', fr: 'Annotations' })}
-                          </span>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <aside className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 text-left">
-                    <div className="text-xs font-semibold uppercase tracking-wide opacity-70">
-                      {t({ en: 'Run status', fr: 'Statut du run' })}
-                    </div>
-                    {!replayingSequence ? (
-                      <div className="mt-1 text-sm font-medium text-[var(--text-h)]">
-                        {children.length === 0
-                          ? t({ en: 'End of line', fr: 'Fin de ligne' })
-                          : isUsersTurn
-                            ? expectedTrainRepliesList.length > 1
-                              ? t(
-                                  { en: 'Your turn · {count} answer(s)', fr: 'À toi · {count} réponse(s)' },
-                                  { count: trainRepliesRemaining },
-                                )
-                              : t({ en: 'Your turn', fr: 'À toi' })
-                            : t({ en: 'Reply…', fr: 'Réponse…' })}
-                      </div>
-                    ) : null}
-                    {trainRunActive ? (
-                      <>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--code-bg)]">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
-                            style={{ width: `${trainTotal === 0 ? 0 : ((trainTotal - trainRemaining) / trainTotal) * 100}%` }}
-                          />
-                        </div>
-                        <div className="mt-2 text-xs opacity-85">
-                          {t(
-                            { en: 'Remaining: {remaining} · Passed: {passed} · Failed: {failed}', fr: 'Restantes: {remaining} · Réussies: {passed} · Échecs: {failed}' },
-                            { remaining: trainRemaining, passed: trainPassed, failed: trainFailed },
-                          )}
-                        </div>
-                      </>
-                    ) : null}
-                    <div className="mt-2 text-xs font-mono opacity-80">
-                      {t({ en: 'Depth {depth}', fr: 'Profondeur {depth}' }, { depth: path.length })}
-                    </div>
-                    {trainCombo >= 3 ? (
-                      <div
-                        className="mt-2 inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--social-bg)] px-2 py-1 text-xs font-medium text-[var(--text-h)]"
-                        title="Combo"
-                      >
-                        <span className="select-none">🔥</span>
-                        <span className="font-mono">{trainCombo}</span>
-                      </div>
-                    ) : null}
-                    {trainMissPulse || trainCorrection ? (
-                      <div className="mt-2 rounded border border-red-400/40 bg-red-500/10 px-2 py-1 text-xs font-medium text-red-600 dark:text-red-300">
-                        {t({ en: 'Incorrect move.', fr: 'Coup incorrect.' })}
-                        {trainCorrection ? (
-                          <>
-                            {' '}
-                            {t(
-                              {
-                                en: 'The right move is {move}. Play it to continue.',
-                                fr: 'Le bon coup est {move}. Joue-le pour continuer.',
-                              },
-                              {
-                                move: `${moveNumberPrefix(path.length, true)}${formatMoveWithNag(trainCorrection.move)}`,
-                              },
-                            )}
-                          </>
-                        ) : null}
-                      </div>
-                    ) : null}
-                    {trainCorrection?.move.comment?.trim() ? (
-                      <div className="mt-2 whitespace-pre-wrap text-xs opacity-80">
-                        {trainCorrection.move.comment.trim()}
-                      </div>
-                    ) : null}
-                    {hintStep > 0 ? (
-                      <div className="mt-2 text-xs opacity-80">
-                        {hintStep === 1
-                          ? t({ en: 'Hint: piece to move', fr: 'Indice : pièce à jouer' })
-                          : t({ en: 'Hint: destination square', fr: 'Indice : case de destination' })}
-                      </div>
-                    ) : null}
-                  </aside>
-                </div>
-
-                {trainRunSuspended ? (
-                  <div className={`mt-3 ${TRAIN_IN_PROGRESS_CALLOUT_CLASS}`}>
-                    <div className="text-xs font-medium opacity-80">{t({ en: 'Training paused', fr: 'Entraînement en pause' })}</div>
-                    <div className="mt-2 text-xs opacity-75">
-                      {t(
-                        { en: 'Passed: {passed}/{total} · Remaining: {remaining} · Fails: {failed}', fr: 'Réussies: {passed}/{total} · Restantes: {remaining} · Échecs: {failed}' },
-                        { passed: trainPassed, total: trainTotal, remaining: trainRemaining, failed: trainFailed },
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="counter mt-3"
-                      disabled={busy || replayingSequence}
-                      onClick={() => void resumeTrainRun()}
-                    >
-                      {t({ en: 'Resume training', fr: "Reprendre l'entraînement" })}
-                    </button>
-                  </div>
-                ) : null}
-
-                <div className="mt-3 text-left">
-                  <div className="text-xs font-semibold uppercase tracking-wide opacity-70">{t({ en: 'Path', fr: 'Chemin' })}</div>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {path.length === 0 ? (
-                      <span className="rounded bg-[var(--code-bg)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-h)]">
-                        (root)
-                      </span>
-                    ) : (
-                      path.map((move, depth) => (
-                        <span
-                          key={move.id}
-                          className="rounded bg-[var(--code-bg)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-h)]"
-                        >
-                          {moveNumberPrefix(depth, depth === 0)}
-                          {formatMoveWithNag(move)}
-                        </span>
-                      ))
-                    )}
-                  </div>
-                </div>
-
-                {showBoardAnnotations && selectedMove?.comment?.trim() ? (
-                  <div className="mt-3 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm leading-snug text-[var(--text-h)]">
-                    <p className="whitespace-pre-wrap opacity-90">{selectedMove.comment.trim()}</p>
-                  </div>
-                ) : null}
-              </div>
-            </div>
           ) : mode === 'puzzle' ? (
           <div className={['mx-auto w-full', device.isMobile ? 'max-w-none px-0' : 'max-w-[420px]'].join(' ')}>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-2.5 shadow-[var(--shadow)] sm:p-3">
@@ -3945,56 +3784,6 @@ export function BuildMode() {
         </ModalFrame>
       ) : null}
 
-      {modal?.kind === 'trainSummary' ? (
-        <ModalFrame
-          title={t({ en: 'Run summary', fr: 'Résumé du run' })}
-          onClose={() => setModal(null)}
-          actions={
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="counter"
-                disabled={modal.failed === 0 || modal.failedPositions.length === 0}
-                onClick={() => {
-                  if (modal.failed === 0 || modal.failedPositions.length === 0) return
-                  setModal(null)
-                  void startTrainRun({ kind: 'failed', positions: modal.failedPositions })
-                }}
-              >
-                {t({ en: 'Replay failed', fr: 'Rejouer les échouées' })}
-              </button>
-              <button
-                type="button"
-                className="counter"
-                onClick={() => {
-                  setModal(null)
-                  void startTrainRun({ kind: 'full' })
-                }}
-              >
-                New run
-              </button>
-              <button
-                type="button"
-                className="counter"
-                onClick={() => {
-                  setModal(null)
-                  setMode('build')
-                  setView('session')
-                }}
-              >
-                {t({ en: 'Back to build mode', fr: 'Retour au mode build' })}
-              </button>
-            </div>
-          }
-        >
-          <SummaryBlock
-            total={modal.totalPositions}
-            passed={modal.passed}
-            failed={modal.failed}
-          />
-        </ModalFrame>
-      ) : null}
-
       {modal?.kind === 'confirmDeleteRepertoire' ? (
         <ModalFrame
           title={t({ en: 'Delete repertoire', fr: 'Supprimer le répertoire' })}
@@ -4174,7 +3963,8 @@ export function BuildMode() {
           flipBoard={flipBoard}
           showDests={showDests}
           showBoardAnnotations={showBoardAnnotations}
-          showAnnotationsToggle={mode === 'build'}
+          showAnnotationsToggle={mode !== 'puzzle'}
+          fullWindow={inTrainSession}
           animationSpeed={playbackSettings.animationSpeed}
           replayMoves={playbackSettings.replayMoves}
           soundOn={playbackSettings.soundOn}

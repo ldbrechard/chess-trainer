@@ -1,3 +1,4 @@
+import type { DrawShape } from 'chessground/draw'
 import type { Key } from 'chessground/types'
 
 import { Board } from '../../../components/Board'
@@ -8,10 +9,12 @@ export function RepertoirePreviewBoard({
   fen,
   orientation,
   sizeClassName,
+  arrows,
 }: {
   fen: string
   orientation: 'white' | 'black'
   sizeClassName: string
+  arrows?: DrawShape[]
 }) {
   return (
     <div className={['repertoire-preview pointer-events-none overflow-hidden rounded-md', sizeClassName].join(' ')}>
@@ -23,6 +26,8 @@ export function RepertoirePreviewBoard({
         showCoordinates={false}
         showDests={false}
         touchMoveMode
+        drawableVisible={arrows != null}
+        annotationAutoShapes={arrows}
       />
     </div>
   )

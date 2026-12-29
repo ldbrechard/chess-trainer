@@ -79,6 +79,7 @@ export type PendingDeleteSubtreeOp = {
   createdAt: number
 }
 
+/** « failed » n’est plus proposé (les erreurs reviennent dans la session) mais existe dans d’anciens runs. */
 export type TrainRunKindStored = 'full' | 'selection' | 'failed' | 'random' | 'fsrs'
 
 export type TrainRunRecord = {
@@ -92,7 +93,12 @@ export type TrainRunRecord = {
   passed: number
   failed: number
   movesPlayed: number
+  /** Positions manquées à la première tentative. Absent des runs enregistrés avant cet ajout. */
+  misses?: TrainMissRecord[]
 }
+
+/** `positionId` : coup qui mène à la position (`null` = départ). `playedMove` : coup joué (SAN), `null` si indice. */
+export type TrainMissRecord = { positionId: MoveId | null; playedMove: string | null }
 
 export type TrainActivityDay = { dayKey: string }
 

@@ -10,6 +10,12 @@ import 'chessground/assets/chessground.cburnett.css'
 
 type AnnotateVariant = 'arrow' | 'circle'
 
+/** Extra colours for `annotationAutoShapes`: right move or hint, wrong move. */
+const SESSION_BRUSHES = {
+  sessionRight: { key: 'sr', color: '#2a14b4', opacity: 1, lineWidth: 11 },
+  sessionWrong: { key: 'sw', color: '#b8400a', opacity: 1, lineWidth: 11 },
+}
+
 type Props = {
   fen: string
   dests: Map<Key, Key[]>
@@ -194,6 +200,7 @@ export function Board({
       fen: fenRef.current,
     })
 
+    Object.assign(api.state.drawable.brushes, SESSION_BRUSHES)
     apiRef.current = api
     return () => {
       apiRef.current = null

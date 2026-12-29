@@ -131,7 +131,7 @@ Pour une position `(repertoireId, parentId)` :
 Code : `src/features/build/trainSession.ts` (règles, sans React) et `src/db/fsrsRepo.ts` (file FSRS, acquis).
 
 ### S1 — Erreur
-- L’app s’arrête sur la position, montre le bon coup (flèche + texte) et la note enregistrée sur ce coup.
+- L’app s’arrête sur la position, montre le bon coup et le coup joué (une flèche chacun + texte), et la note enregistrée sur le bon coup.
 - L’utilisateur doit jouer le bon coup pour continuer.
 - La position revient en fin de session, jusqu’à être jouée sans aide.
 
@@ -140,10 +140,11 @@ Code : `src/features/build/trainSession.ts` (règles, sans React) et `src/db/fsr
 
 ### S3 — Première tentative
 - Réussites, échecs, résumé, statistiques et note FSRS ne tiennent compte que de la première tentative.
+- Le premier coup raté de chaque position est gardé dans le run (`TrainRunRecord.misses`, `playedMove` en SAN). Il vaut `null` si seul un indice a été utilisé. Les runs plus anciens n’ont pas ce champ.
 
 ### S4 — Fin de session
 - La session s’arrête quand chaque position a été jouée une fois sans aide.
-- « Tout le répertoire » et « Variante sélectionnée » suivent les lignes, variantes secondaires comprises, puis rejouent les positions manquées une par une. « Positions aléatoires », « FSRS » et « Rejouer les échouées » posent les positions une par une.
+- « Tout le répertoire » et « Variante sélectionnée » suivent les lignes, variantes secondaires comprises, puis rejouent les positions manquées une par une. « Positions aléatoires » et « FSRS » posent les positions une par une.
 - À la reprise d’une session suspendue, les positions supprimées entre-temps sont oubliées.
 
 ### S5 — Quota du jour
@@ -152,3 +153,13 @@ Code : `src/features/build/trainSession.ts` (règles, sans React) et `src/db/fsr
 ### S6 — Acquis
 - Acquise : prochaine révision programmée à 21 jours ou plus. En cours : déjà vue, intervalle plus court. À découvrir : jamais vue.
 - Le pourcentage affiché est la part des positions acquises.
+
+## Écrans de session
+Composants : `components/TrainScreen.tsx` (position et correction), `components/TrainSummaryScreen.tsx` (bilan). Données du bilan : `trainReport.ts`.
+
+- Pendant une session et sur le bilan, la barre du haut et le menu de gauche sont masqués.
+- **Position** : progression, dernier coup adverse, « Indice » (un cercle sur la pièce, puis un second sur sa case d’arrivée), « Suspendre », coups qui mènent à la position.
+- **Correction** : bon coup, coup joué, note, les deux flèches. Il n’y a plus d’indice à demander.
+- **Résultat** : après le coup, la position reste affichée un instant (vitesse d’animation) avant la suivante.
+- **Quitter (✕)** met la session en pause et ouvre l’accueil. **Suspendre** la met en pause et ouvre la position dans Build.
+- **Bilan** : score du premier coup, positions manquées (bon coup, coup joué ou « Indice utilisé », date de retour FSRS si la position en a une), positions du répertoire à revoir dans les 5 prochains jours. « Terminer » ramène à l’accueil.

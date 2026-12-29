@@ -7,16 +7,22 @@ export function ModalFrame({
   children,
   actions,
   onClose,
+  fullWindow = false,
 }: {
   title: string
   children: ReactNode
   actions: ReactNode
   onClose: () => void
+  /** The screen behind has no top bar nor side menu. */
+  fullWindow?: boolean
 }) {
   const { t } = useI18n()
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 md:bottom-0 md:left-[208px] md:right-0 md:top-[74px]"
+      className={[
+        'fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4',
+        fullWindow ? '' : 'md:bottom-0 md:left-[208px] md:right-0 md:top-[74px]',
+      ].join(' ')}
       role="dialog"
       aria-modal="true"
     >

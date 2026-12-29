@@ -118,12 +118,17 @@ export function SettingsPanelBody({
   )
 }
 
-export function SettingsPopup({ onClose, ...panelProps }: SettingsPanelBodyProps & { onClose: () => void }) {
+export function SettingsPopup({
+  onClose,
+  fullWindow,
+  ...panelProps
+}: SettingsPanelBodyProps & { onClose: () => void; fullWindow?: boolean }) {
   const { t } = useI18n()
   return (
     <ModalFrame
       title={t({ en: 'Settings', fr: 'Paramètres' })}
       onClose={onClose}
+      fullWindow={fullWindow}
       actions={
         <button type="button" className="counter" onClick={onClose}>
           OK

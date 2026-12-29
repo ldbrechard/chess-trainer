@@ -62,6 +62,12 @@ Desktop keeps a shared information architecture based on the approved mockups:
   - Opening explorer area (without Stockfish header card)
   - Analysis column with move metadata and clickable NAG icon bar
 
+## Training Session Layout
+
+- Question, correction and summary screens take the whole window on desktop and phone: no top bar, no side menu.
+- Styles: `.session-*` classes in `src/index.css`, light theme only, like `.web-shell`.
+- Colors: `--session-line` (borders), `--session-tint` (notes, move chips), `--session-wrong` (played move). The right move uses `--primary`. The board arrows use the same colors (`SESSION_BRUSHES` in `Board.tsx`).
+
 ## Current Implementation Scope
 
 - Web tokens live on `.web-shell` (no alternate web theme in settings).

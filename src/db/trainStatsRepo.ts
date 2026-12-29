@@ -38,6 +38,7 @@ export async function insertTrainRun(
     passed: input.passed,
     failed: input.failed,
     movesPlayed: input.movesPlayed,
+    misses: input.misses,
   }
   await db.trainRuns.add(row)
   await touchTrainActivityDay(endedAt)
