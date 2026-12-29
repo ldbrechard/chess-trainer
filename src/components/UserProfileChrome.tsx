@@ -29,7 +29,14 @@ function syncStatusLabel(
   if (s.session === undefined) return t({ en: 'Session…', fr: 'Session…' })
   if (!s.session) return t({ en: 'Not connected to cloud.', fr: 'Non connecté au cloud.' })
   if (s.syncRunning) return t({ en: 'Synchronization in progress…', fr: 'Synchronisation en cours…' })
-  if (s.lastSyncError) return t({ en: 'Error: {error}', fr: 'Erreur : {error}' }, { error: s.lastSyncError })
+  if (s.lastSyncError)
+    return t(
+      {
+        en: 'Synchronization failed. The changes made here stay on this device and will be sent once it works again. Details: {error}',
+        fr: 'La synchronisation a échoué. Les modifications faites ici restent sur cet appareil et partiront dès qu’elle remarchera. Détail : {error}',
+      },
+      { error: s.lastSyncError },
+    )
   if (s.lastSyncedAt != null)
     return t(
       { en: 'Last successful sync: {date}.', fr: 'Dernière synchronisation réussie : {date}.' },
@@ -77,13 +84,13 @@ export function UserProfileChrome({ placement = 'fixed' }: UserProfileChromeProp
 
   const barClass =
     placement === 'fixed'
-      ? 'pointer-events-auto fixed right-4 top-4 z-[60] flex items-center gap-1.5'
-      : 'flex items-center gap-1.5'
+      ? 'profile-bar pointer-events-auto fixed right-4 top-4 z-[60] flex items-center gap-1.5'
+      : 'profile-bar flex items-center gap-1.5'
 
   return (
     <>
       <div className={barClass}>
-        <SyncCloudIndicator />
+        <SyncCloudIndicator onShowDetails={() => setOpen(true)} />
         <button
           type="button"
           className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--social-bg)] text-[var(--text-h)] shadow-[var(--shadow)] hover:bg-[var(--accent-bg)]"

@@ -1,7 +1,6 @@
 import type { AnimationSpeed, PlaybackSettings } from './buildTypes'
 
 export const PLAYBACK_SETTINGS_STORAGE_KEY = 'chess-trainer:playback-settings:v1'
-export const LAST_OPENED_REPERTOIRE_STORAGE_KEY = 'chess-trainer:last-opened-repertoire:v1'
 export const PLAYED_PUZZLE_IDS_STORAGE_KEY = 'chess-trainer:puzzle-played-ids:v1'
 
 export const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = {
@@ -46,22 +45,6 @@ export function readPlaybackSettings(): PlaybackSettings {
 export function persistPlaybackSettings(s: PlaybackSettings) {
   try {
     window.localStorage.setItem(PLAYBACK_SETTINGS_STORAGE_KEY, JSON.stringify(s))
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function readLastOpenedRepertoireId(): string | null {
-  try {
-    return window.localStorage.getItem(LAST_OPENED_REPERTOIRE_STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-export function persistLastOpenedRepertoireId(id: string): void {
-  try {
-    window.localStorage.setItem(LAST_OPENED_REPERTOIRE_STORAGE_KEY, id)
   } catch {
     // ignore storage errors
   }

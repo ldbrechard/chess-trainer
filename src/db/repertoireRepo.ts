@@ -1,9 +1,5 @@
 import { deleteFsrsCardsForRepertoire } from './fsrsRepo'
-import {
-  scheduleRepertoireSync,
-  tryRemoteDeleteRepertoire,
-  tryRemoteDeleteSubtree,
-} from '../sync/repertoireSync'
+import { scheduleRepertoireSync, tryRemoteDeleteSubtree } from '../sync/repertoireSync'
 import { compareSiblings } from '../chess/moveTree'
 import { db, toPublicMove, toPublicRepertoire, type Move, type Repertoire, type Side, type StoredMove, type StoredRepertoire } from './schema'
 
@@ -139,8 +135,9 @@ export async function deleteRepertoire(id: string): Promise<void> {
   await db.trainRuns.where('repertoireId').equals(id).delete()
   await deleteFsrsCardsForRepertoire(id)
   await db.pendingDeleteSubtrees.where('repertoireId').equals(id).delete()
+  // Kept until the cloud copy is deleted too: otherwise the next sync would bring the repertoire back.
+  await db.pendingDeleteSubtrees.add({ repertoireId: id, rootMoveId: null, createdAt: nowMs() })
   await db.repertoires.delete(id)
-  void tryRemoteDeleteRepertoire(id)
   scheduleRepertoireSync()
 }
 

@@ -23,6 +23,7 @@ import type { DrawShape } from 'chessground/draw'
 
 import { Board } from '../../components/Board'
 import { EvalBar } from '../../components/EvalBar'
+import { SyncErrorNotice } from '../../components/SyncCloudIndicator'
 import { UserProfileChrome } from '../../components/UserProfileChrome'
 import { computeDests } from '../../chess/computeDests'
 import { buildMoveForest, pathToIdSet, pickMainLineChild } from '../../chess/moveTree'
@@ -32,6 +33,7 @@ import {
   createRepertoire,
   deleteMoveSubtree,
   deleteRepertoire,
+  getMove,
   getRepertoire,
   listChildrenMoves,
   listAllMoves,
@@ -44,7 +46,13 @@ import {
 } from '../../db/repertoireRepo'
 import { buildFsrsTrainQueue, recordPositionFsrsReview, summarizeMastery } from '../../db/fsrsRepo'
 import { db } from '../../db/schema'
-import { computeCurrentStreak, dayKeyFromTimestamp, insertTrainRun, touchTrainActivityDay } from '../../db/trainStatsRepo'
+import {
+  computeCurrentStreak,
+  dayKeyFromTimestamp,
+  insertTrainRun,
+  listTrainRuns,
+  touchTrainActivityDay,
+} from '../../db/trainStatsRepo'
 import { exportRepertoireToPgn } from '../../lib/pgnImportExport'
 import { normalizeToUsefulPuzzleTag } from '../../lib/puzzleOpeningTags'
 import { doesAnyPuzzleExistForOpeningTag, fetchPuzzlesByOpeningTags } from '../../lib/puzzleRepo'
@@ -63,10 +71,10 @@ import { formatEval, StockfishBrowserEngine } from '../../lib/stockfishClient'
 import { ImportRepertoireModal } from '../repertoire/ImportRepertoireModal'
 import { ShareRepertoireModal } from '../repertoire/ShareRepertoireModal'
 import { MoveTreeView } from './MoveTreeView'
-import openingIslandIcon from '../../assets/icon.png'
 import { useDevice } from '../../hooks/useDevice'
 import { useI18n } from '../../i18n'
 import { useAppShellStore } from '../../stores/appShellStore'
+import { subscribeRepertoireSync } from '../../sync/repertoireSync'
 import { OpeningExplorer } from './OpeningExplorer'
 import {
   compareRepertoiresByLastTrainDesc,
@@ -86,6 +94,7 @@ import {
 import type {
   AnnotationBrush,
   AnnotationTool,
+  ListView,
   Modal,
   PlaybackSettings,
   RepertoireCounts,
@@ -110,20 +119,21 @@ import {
   type TrainSession,
 } from './trainSession'
 import { describeMisses, summarizeSchedule, type TrainReport } from './trainReport'
+import { buildTodayPlan, type RepertoireInput, type TodayPlan } from './todayPlan'
 import {
-  persistLastOpenedRepertoireId,
   persistPlaybackSettings,
   persistPlayedPuzzleIds,
-  readLastOpenedRepertoireId,
   readPlaybackSettings,
   readPlayedPuzzleIds,
   SPEED_DELAY_MS,
 } from './playbackSettings'
+import { AppHeader, AppTabBar } from './components/AppNav'
 import { CreateRepertoireModal } from './components/CreateRepertoireModal'
 import { ModalFrame } from './components/ModalFrame'
 import { PuzzleSessionTimer } from './components/PuzzleSessionTimer'
 import { RepertoirePreviewBoard } from './components/RepertoirePreviewBoard'
 import { SettingsPanelBody, SettingsPopup } from './components/SettingsPanel'
+import { TodayScreen } from './components/TodayScreen'
 import { TrainScreen, type TrainOutcome } from './components/TrainScreen'
 import { TrainSummaryScreen } from './components/TrainSummaryScreen'
 
@@ -132,7 +142,7 @@ const NO_SHAPES: DrawShape[] = []
 const NO_DESTS = new Map<Key, Key[]>()
 const STOCKFISH_VERSION_LABEL = 'Stockfish 17.1'
 
-/** Rose–violet callout for in-progress / paused training (web Home + Build). */
+/** Rose–violet callout for in-progress / paused training (Build). */
 const TRAIN_IN_PROGRESS_CALLOUT_CLASS =
   'rounded-md border border-fuchsia-400/45 bg-gradient-to-br from-rose-50 via-fuchsia-50 to-violet-100 px-3 py-3 text-left text-sm text-[var(--text-h)] shadow-sm dark:border-fuchsia-500/30 dark:from-rose-950/35 dark:via-fuchsia-950/25 dark:to-violet-950/40'
 
@@ -153,6 +163,7 @@ export function BuildMode() {
   const [homeAddRepertoireOpen, setHomeAddRepertoireOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [createRepertoireOpen, setCreateRepertoireOpen] = useState(false)
+  const [createRepertoireSide, setCreateRepertoireSide] = useState<Side | null>(null)
   const [shareTarget, setShareTarget] = useState<{ id: string; title: string } | null>(null)
   const [renameTarget, setRenameTarget] = useState<Repertoire | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
@@ -163,11 +174,15 @@ export function BuildMode() {
   const [repertoireMaxDepth, setRepertoireMaxDepth] = useState<RepertoireCounts>({})
   const [repertoireMastery, setRepertoireMastery] = useState<RepertoireMastery>({})
   const [repertoireMainLineFens, setRepertoireMainLineFens] = useState<Record<string, string>>({})
-  const [lastOpenedRepertoireId, setLastOpenedRepertoireId] = useState<string | null>(() =>
-    readLastOpenedRepertoireId(),
-  )
+  const [todayPlan, setTodayPlan] = useState<TodayPlan | null>(null)
   const [activeRepertoireId, setActiveRepertoireId] = useState<string | null>(null)
   const [activeRepertoire, setActiveRepertoire] = useState<Repertoire | null>(null)
+  /** The active repertoire once its moves are on screen; `null` while it is being read. */
+  const [loadedRepertoireId, setLoadedRepertoireId] = useState<string | null>(null)
+  /** Repertoire whose daily session starts as soon as it is loaded. */
+  const [reviewToStart, setReviewToStart] = useState<string | null>(null)
+  /** Where the back button of Build goes. */
+  const lastListViewRef = useRef<ListView>('home')
 
   const [currentNodeId, setCurrentNodeId] = useState<string | null>(null)
   const [path, setPath] = useState<Move[]>([])
@@ -414,27 +429,13 @@ export function BuildMode() {
     if (mobileHomeSideTab === 'black') return sorted.filter((r) => r.side === 'black')
     return sorted
   }, [repertoires, mobileHomeSideTab])
-  const currentFocusRepertoire = useMemo(() => {
-    if (repertoires.length === 0) return null
-    const byLast = repertoires.find((r) => r.id === lastOpenedRepertoireId)
-    if (byLast) return byLast
-    const byActive = repertoires.find((r) => r.id === activeRepertoireId)
-    if (byActive) return byActive
-    return repertoires[0] ?? null
-  }, [activeRepertoireId, lastOpenedRepertoireId, repertoires])
-
   useEffect(() => {
     persistPlaybackSettings(playbackSettings)
   }, [playbackSettings])
 
   useEffect(() => {
-    if (!activeRepertoireId) return
-    setLastOpenedRepertoireId(activeRepertoireId)
-    persistLastOpenedRepertoireId(activeRepertoireId)
-  }, [activeRepertoireId])
-
-  useEffect(() => {
-    if (view === 'home') return
+    if (view !== 'session') lastListViewRef.current = view
+    if (view === 'repertoires') return
     setHomeHelpOpen(false)
     setHomeAddRepertoireOpen(false)
   }, [view])
@@ -545,10 +546,14 @@ export function BuildMode() {
     }
   }, [notificationsSupported, t])
 
+  const overviewRequestRef = useRef(0)
+
   const refreshRepertoireOverview = useCallback(async () => {
+    const request = ++overviewRequestRef.current
     const reps = await listRepertoires()
     setRepertoires(reps)
 
+    const inputs = new Map<string, RepertoireInput>()
     const counts: RepertoireCounts = {}
     const dueCounts: RepertoireCounts = {}
     const maxDepthByRep: RepertoireCounts = {}
@@ -564,6 +569,19 @@ export function BuildMode() {
         dueCounts[rep.id] = (await buildFsrsTrainQueue(rep.id, trainable)).length
         const cards = await db.fsrsCards.where('repertoireId').equals(rep.id).toArray()
         masteryByRep[rep.id] = summarizeMastery(trainable, cards).percent
+        const fsrsFirstDayKey = (await db.repertoires.get(rep.id))?.fsrsFirstDayKey
+        inputs.set(rep.id, { id: rep.id, title: rep.title, side: rep.side, fsrsFirstDayKey, moves, cards })
+      }),
+    )
+    const [runs, streak] = await Promise.all([listTrainRuns({}), computeCurrentStreak()])
+    // A newer request has read the database after this one.
+    if (request !== overviewRequestRef.current) return reps
+    setTodayPlan(
+      buildTodayPlan({
+        repertoires: [...reps].sort(compareRepertoiresByLastTrainDesc).map((rep) => inputs.get(rep.id)!),
+        runs,
+        streak,
+        now: new Date(),
       }),
     )
     setRepertoireCounts(counts)
@@ -583,6 +601,17 @@ export function BuildMode() {
   }, [])
 
   useEffect(() => {
+    // The app can stay open overnight: what is due changes with the day.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || todayPlan == null) return
+      if (todayPlan.dayKey !== dayKeyFromTimestamp(Date.now())) void refreshRepertoireOverview()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [refreshRepertoireOverview, todayPlan])
+
+  useEffect(() => {
+    setLoadedRepertoireId(null)
     if (!activeRepertoireId) {
       setActiveRepertoire(null)
       setCurrentNodeId(null)
@@ -605,14 +634,18 @@ export function BuildMode() {
       return
     }
 
+    let cancelled = false
     ;(async () => {
-      const rep = await getRepertoire(activeRepertoireId)
+      const [rep, kids, moves] = await Promise.all([
+        getRepertoire(activeRepertoireId),
+        listChildrenMoves({ repertoireId: activeRepertoireId, parentId: null }),
+        listAllMoves(activeRepertoireId),
+      ])
+      if (cancelled) return
       setActiveRepertoire(rep ?? null)
       setCurrentNodeId(null)
       setPath([])
-      const kids = await listChildrenMoves({ repertoireId: activeRepertoireId, parentId: null })
       setChildren(kids)
-      const moves = await listAllMoves(activeRepertoireId)
       setAllMoves(moves)
       setSelectedChildIndex(0)
       setRevealed(null)
@@ -626,7 +659,11 @@ export function BuildMode() {
       setFlipBoard(false)
       setShowDests(true)
       setShowBoardAnnotations(false)
+      setLoadedRepertoireId(activeRepertoireId)
     })()
+    return () => {
+      cancelled = true
+    }
   }, [activeRepertoireId, setMode, setSettingsOpen])
 
   useEffect(() => {
@@ -822,6 +859,39 @@ export function BuildMode() {
     await refreshChildren(activeRepertoireId, null)
   }, [activeRepertoireId, refreshChildren])
 
+  /** After a sync changed the open repertoire: show its new content, and leave a position that is gone. */
+  const reloadActiveRepertoire = useCallback(async () => {
+    if (!activeRepertoireId) return
+    setActiveRepertoire((await getRepertoire(activeRepertoireId)) ?? null)
+    await refreshAllMoves(activeRepertoireId)
+    if (currentNodeId != null && !(await getMove(currentNodeId))) await goToRoot()
+    else await refreshChildren(activeRepertoireId, currentNodeId)
+  }, [activeRepertoireId, currentNodeId, goToRoot, refreshAllMoves, refreshChildren])
+
+  const pulledDuringRunRef = useRef(false)
+
+  useEffect(
+    () =>
+      subscribeRepertoireSync((event) => {
+        if (event.state !== 'done' || event.pulledIds.length === 0) return
+        void (async () => {
+          const reps = await refreshRepertoireOverview()
+          if (!activeRepertoireId) setActiveRepertoireId(reps[0]?.id ?? null)
+          else if (!event.pulledIds.includes(activeRepertoireId)) return
+          else if (trainRunActive) pulledDuringRunRef.current = true
+          else await reloadActiveRepertoire()
+        })()
+      }),
+    [activeRepertoireId, refreshRepertoireOverview, reloadActiveRepertoire, trainRunActive],
+  )
+
+  useEffect(() => {
+    // The moves of a running session do not change under the user: they are updated when it ends or pauses.
+    if (trainRunActive || !pulledDuringRunRef.current) return
+    pulledDuringRunRef.current = false
+    void reloadActiveRepertoire()
+  }, [reloadActiveRepertoire, trainRunActive])
+
   const replayToPositionId = useCallback(
     async (posId: string | null, animated = playbackSettings.replayMoves) => {
       if (!activeRepertoireId) return
@@ -997,6 +1067,32 @@ export function BuildMode() {
     },
     [activeRepertoireId, replayToPositionId, setMode, trainPositions],
   )
+
+  useEffect(() => {
+    if (reviewToStart == null || loadedRepertoireId !== reviewToStart) return
+    setReviewToStart(null)
+    void (async () => {
+      const queue = await buildFsrsTrainQueue(reviewToStart, trainPositions)
+      if (queue.length === 0) {
+        // Nothing left since the list was drawn: update it.
+        await refreshRepertoireOverview()
+        return
+      }
+      setView('session')
+      await startTrainRun({ kind: 'fsrs', positions: queue })
+    })()
+  }, [loadedRepertoireId, refreshRepertoireOverview, reviewToStart, setView, startTrainRun, trainPositions])
+
+  const openRepertoire = (repertoireId: string) => {
+    setActiveRepertoireId(repertoireId)
+    setMode('build')
+    setView('session')
+  }
+
+  const openCreateRepertoire = (side: Side | null) => {
+    setCreateRepertoireSide(side)
+    setCreateRepertoireOpen(true)
+  }
 
   const startRandomTrainRun = useCallback(
     async (opts: { count: number; scopeSelection: boolean }) => {
@@ -1950,70 +2046,20 @@ export function BuildMode() {
   /** The question, the correction and the summary take the whole window. */
   const inTrainSession = view === 'session' && (trainReport != null || (mode === 'train' && trainSession != null))
 
+  const page: ListView = view === 'home' ? 'home' : 'repertoires'
+  /** On a phone, Build and the puzzles keep a margin; the other screens go to the edges. */
+  const phoneMargins = device.isMobile && view === 'session' && !inTrainSession
+
   return (
     <div
       className={[
         'flex flex-1 flex-col',
-        inTrainSession || (device.isMobile && view === 'home') ? 'gap-0 py-0' : 'gap-6 py-8',
-        inTrainSession
-          ? 'web-shell'
-          : device.isMobile
-            ? mode === 'build'
-              ? 'px-2 sm:px-4 web-shell'
-              : view === 'home'
-                ? 'px-0 web-shell'
-                : 'px-2 sm:px-4'
-            : 'web-shell pl-[224px] pr-[30px] pt-[82px]',
+        phoneMargins ? 'gap-6 px-2 py-8 sm:px-4' : '',
+        phoneMargins && mode !== 'build' ? '' : 'web-shell',
       ].join(' ')}
     >
       {!device.isMobile && !inTrainSession ? (
-        <>
-          <header className="fixed left-0 right-0 top-0 z-[60] bg-[var(--primary)] px-4 py-2">
-            <div className="flex w-full items-center justify-between gap-3 pl-2 pr-1">
-              <div className="flex items-center gap-3">
-                <img src={openingIslandIcon} alt="" className="h-10 w-10 rounded-lg object-cover" />
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--social-bg)] px-4 py-2 text-base font-bold tracking-tight text-[var(--text-h)]">
-                  Opening Grinder
-                </div>
-              </div>
-              <div className="flex items-center gap-2 px-1 py-1">
-                <div className="px-2 py-1 text-center text-sm font-medium text-white">
-                  {t({ en: 'Last sync', fr: 'Dernière synchro' })} {new Date().toLocaleDateString()}
-                </div>
-                <UserProfileChrome placement="inline" />
-              </div>
-            </div>
-          </header>
-          <aside className="fixed bottom-4 left-4 top-[74px] z-[55] w-[188px] rounded-2xl bg-[#eef2f7] p-3 shadow-[var(--shadow)]">
-            <nav className="space-y-2">
-              <button type="button" className={['web-nav-btn w-full', view === 'home' ? 'is-active' : ''].join(' ')} onClick={() => setView('home')}>
-                {t({ en: 'Home', fr: 'Accueil' })}
-              </button>
-              <button
-                type="button"
-                className={['web-nav-btn w-full', view === 'session' && mode === 'build' ? 'is-active' : ''].join(' ')}
-                onClick={() => {
-                  const fallbackId = activeRepertoireId ?? currentFocusRepertoire?.id ?? repertoires[0]?.id ?? null
-                  if (fallbackId) setActiveRepertoireId(fallbackId)
-                  setMode('build')
-                  setView('session')
-                }}
-              >
-                {t({ en: 'Build', fr: 'Build' })}
-              </button>
-              <button
-                type="button"
-                className="web-nav-btn w-full"
-                onClick={() => setToast({ type: 'info', message: t({ en: 'Statistics panel coming in web shell.', fr: 'Le panneau statistiques arrive dans le shell web.' }) })}
-              >
-                {t({ en: 'Statistics', fr: 'Statistiques' })}
-              </button>
-              <button type="button" className="web-nav-btn w-full" onClick={() => setSettingsOpen(true)}>
-                {t({ en: 'Settings', fr: 'Paramètres' })}
-              </button>
-            </nav>
-          </aside>
-        </>
+        <AppHeader page={page} onNavigate={setView} streak={todayPlan?.streak ?? 0} />
       ) : null}
       {view === 'session' && trainReport ? (
         <TrainSummaryScreen
@@ -2076,6 +2122,37 @@ export function BuildMode() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
       ) : view === 'home' ? (
+        <>
+          <TodayScreen
+            plan={todayPlan}
+            paused={
+              trainSession && activeRepertoire
+                ? {
+                    repertoireId: activeRepertoire.id,
+                    title: activeRepertoire.title,
+                    remaining: trainRemaining,
+                    total: trainTotal,
+                  }
+                : null
+            }
+            busy={busy || replayingSequence || reviewToStart != null}
+            phone={device.isMobile}
+            onReview={(id) => {
+              setActiveRepertoireId(id)
+              setReviewToStart(id)
+            }}
+            onResume={() => {
+              setView('session')
+              void resumeTrainRun()
+            }}
+            onOpen={openRepertoire}
+            onShowRepertoires={() => setView('repertoires')}
+            onCreate={openCreateRepertoire}
+            onImport={() => setImportOpen(true)}
+          />
+          {device.isMobile ? <AppTabBar page={page} onNavigate={setView} /> : null}
+        </>
+      ) : view === 'repertoires' ? (
         device.isMobile ? (
           <div className="flex min-h-[100svh] flex-1 flex-col overflow-x-hidden bg-[var(--bg)] text-left">
             <header className="sticky top-0 z-[65] flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top,0px))]">
@@ -2092,119 +2169,6 @@ export function BuildMode() {
                 </button>
               </div>
             </header>
-            <div className="mt-2 web-dashboard-card w-full rounded-none border-x-0 border-t-0 bg-[#edf2f8] px-3 py-3 sm:rounded-xl sm:border-x sm:border-t">
-              <div className="text-xs font-medium uppercase tracking-wide opacity-65">{t({ en: 'Current focus', fr: 'Focus actuel' })}</div>
-              <div className="mt-1 text-[22px] font-bold tracking-tight text-[var(--text-h)]">{currentFocusRepertoire?.title ?? '—'}</div>
-              {currentFocusRepertoire?.description ? (
-                <div className="mt-1 text-xs italic text-[var(--text)] opacity-75">{currentFocusRepertoire.description}</div>
-              ) : null}
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="text-center">
-                    <div className="text-xl font-bold text-[var(--text-h)]">
-                      {currentFocusRepertoire ? `${repertoireMastery[currentFocusRepertoire.id] ?? 0}%` : '0%'}
-                    </div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wider opacity-65">Mastery</div>
-                  </div>
-                  <div className="p-1">
-                    <RepertoirePreviewBoard
-                      fen={currentFocusRepertoire ? repertoireMainLineFens[currentFocusRepertoire.id] ?? new Chess().fen() : new Chess().fen()}
-                      orientation={currentFocusRepertoire?.side ?? 'white'}
-                      sizeClassName="h-[64px] w-[64px]"
-                    />
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className="rounded-full bg-[var(--primary)] px-4 py-1.5 text-xs font-semibold text-white"
-                    onClick={() => {
-                      if (!currentFocusRepertoire) return
-                      setActiveRepertoireId(currentFocusRepertoire.id)
-                      setMode('build')
-                      setView('session')
-                      window.setTimeout(() => {
-                        setModal({
-                          kind: 'trainStart',
-                          fullCount: trainPositions.length,
-                          selectionCount: selectionTrainPositions.length,
-                          hasSelection: currentNodeId != null,
-                        })
-                      }, 0)
-                    }}
-                  >
-                    {t({ en: 'Train Now', fr: 'Train' })}
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded-full bg-[#dfe5ec] px-4 py-1.5 text-xs font-semibold text-[var(--text-h)]"
-                    onClick={() => {
-                      if (!currentFocusRepertoire) return
-                      setActiveRepertoireId(currentFocusRepertoire.id)
-                      setMode('build')
-                      setView('session')
-                      window.setTimeout(() => {
-                        setModal({
-                          kind: 'puzzleStart',
-                          hasSelection: currentNodeId != null,
-                        })
-                      }, 0)
-                    }}
-                  >
-                    {t({ en: 'Puzzles', fr: 'Puzzles' })}
-                  </button>
-                </div>
-              </div>
-            </div>
-            {currentFocusRepertoire &&
-            activeRepertoireId === currentFocusRepertoire.id &&
-            (trainRunSuspended || (mode === 'train' && trainRunActive)) ? (
-              <div className={`mx-3 mt-3 ${TRAIN_IN_PROGRESS_CALLOUT_CLASS}`}>
-                {trainRunSuspended ? (
-                  <>
-                    <div className="text-xs font-medium opacity-80">{t({ en: 'Training paused', fr: 'Entraînement en pause' })}</div>
-                    <div className="mt-2 text-xs opacity-75">
-                      {t(
-                        {
-                          en: 'Passed: {passed}/{total} · Remaining: {remaining} · Fails: {failed}',
-                          fr: 'Réussies: {passed}/{total} · Restantes: {remaining} · Échecs: {failed}',
-                        },
-                        { passed: trainPassed, total: trainTotal, remaining: trainRemaining, failed: trainFailed },
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="counter mt-3 w-full"
-                      disabled={busy || replayingSequence}
-                      onClick={() => {
-                        setView('session')
-                        void resumeTrainRun()
-                      }}
-                    >
-                      {t({ en: 'Resume training', fr: "Reprendre l'entraînement" })}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <div className="text-xs font-medium opacity-80">
-                      {t({ en: 'Training in progress', fr: 'Entraînement en cours' })}
-                    </div>
-                    <div className="mt-2 text-xs opacity-75">
-                      {t(
-                        {
-                          en: 'Passed: {passed}/{total} · Remaining: {remaining} · Fails: {failed}',
-                          fr: 'Réussies: {passed}/{total} · Restantes: {remaining} · Échecs: {failed}',
-                        },
-                        { passed: trainPassed, total: trainTotal, remaining: trainRemaining, failed: trainFailed },
-                      )}
-                    </div>
-                    <button type="button" className="counter mt-3 w-full" onClick={() => setView('session')}>
-                      {t({ en: 'Continue', fr: 'Continuer' })}
-                    </button>
-                  </>
-                )}
-              </div>
-            ) : null}
             <div className="flex-1 overflow-y-auto px-3 pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] pt-4">
               <section className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
@@ -2219,6 +2183,28 @@ export function BuildMode() {
                     {t({ en: 'Add a repertoire', fr: 'Ajouter un répertoire' })}
                   </button>
                 </div>
+                <div
+                  className="app-filter"
+                  role="group"
+                  aria-label={t({ en: 'Filter repertoires by color', fr: 'Filtrer les répertoires par couleur' })}
+                >
+                  {(
+                    [
+                      ['all', t({ en: 'All', fr: 'Tous' })],
+                      ['white', t({ en: 'Whites', fr: 'Blancs' })],
+                      ['black', t({ en: 'Blacks', fr: 'Noirs' })],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={mobileHomeSideTab === id}
+                      onClick={() => setMobileHomeSideTab(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                   {mobileHomeRepertoireList.map((rep) => (
                   <div
@@ -2226,17 +2212,11 @@ export function BuildMode() {
                     className="web-dashboard-card rounded-[22px] bg-[var(--social-bg)] text-left"
                     role="button"
                     tabIndex={0}
-                    onClick={() => {
-                      setActiveRepertoireId(rep.id)
-                      setMode('build')
-                      setView('session')
-                    }}
+                    onClick={() => openRepertoire(rep.id)}
                     onKeyDown={(e) => {
                       if (e.key !== 'Enter' && e.key !== ' ') return
                       e.preventDefault()
-                      setActiveRepertoireId(rep.id)
-                      setMode('build')
-                      setView('session')
+                      openRepertoire(rep.id)
                     }}
                   >
                     <div className="mb-4 flex items-start justify-between gap-3">
@@ -2342,165 +2322,20 @@ export function BuildMode() {
               </div>
             </section>
             </div>
-            <nav
-              className="fixed bottom-0 left-0 right-0 z-[70] grid grid-cols-3 border-t border-[var(--border)] bg-[var(--bg)] pb-[env(safe-area-inset-bottom,0px)]"
-              role="tablist"
-              aria-label={t({ en: 'Filter repertoires by color', fr: 'Filtrer les répertoires par couleur' })}
-            >
-              {(
-                [
-                  ['white', t({ en: 'Whites', fr: 'Blancs' })],
-                  ['black', t({ en: 'Blacks', fr: 'Noirs' })],
-                  ['all', t({ en: 'All', fr: 'Tous' })],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={mobileHomeSideTab === id}
-                  className={[
-                    'flex h-12 items-center justify-center border-t-2 border-transparent text-xs font-semibold transition-colors',
-                    mobileHomeSideTab === id
-                      ? 'border-[var(--accent)] bg-[var(--accent-bg)] text-[var(--accent)]'
-                      : 'text-[var(--text)] opacity-80',
-                  ].join(' ')}
-                  onClick={() => setMobileHomeSideTab(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </nav>
+            <AppTabBar page={page} onNavigate={setView} />
           </div>
         ) : (
-          <div className="w-full text-left">
+          <div className="app-page text-left">
             <section className="space-y-4">
-              <div className="flex flex-wrap items-start gap-3">
-                <div className="web-dashboard-card w-fit max-w-[980px] rounded-[22px] bg-[#edf2f8] pb-2">
-                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="rounded-xl bg-[#dfe5ec] p-3 text-[var(--text-h)]">♟</div>
-                      <div>
-                        <div className="text-xs font-medium uppercase tracking-wide opacity-65">
-                          {t({ en: 'Current focus', fr: 'Focus actuel' })}
-                        </div>
-                        <div className="text-[22px] font-bold tracking-tight text-[var(--text-h)]">
-                          {currentFocusRepertoire?.title ?? '—'}
-                        </div>
-                        {currentFocusRepertoire?.description ? (
-                          <div className="mt-1 text-xs italic text-[var(--text)] opacity-75">{currentFocusRepertoire.description}</div>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <div className="text-center">
-                        <div className="text-xl font-bold text-[var(--text-h)]">
-                          {currentFocusRepertoire ? `${repertoireMastery[currentFocusRepertoire.id] ?? 0}%` : '0%'}
-                        </div>
-                        <div className="text-[10px] font-semibold uppercase tracking-wider opacity-65">Mastery</div>
-                      </div>
-                      <div className="p-1">
-                        <RepertoirePreviewBoard
-                          fen={currentFocusRepertoire ? repertoireMainLineFens[currentFocusRepertoire.id] ?? new Chess().fen() : new Chess().fen()}
-                          orientation={currentFocusRepertoire?.side ?? 'white'}
-                          sizeClassName="h-[64px] w-[64px]"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="rounded-full bg-[var(--primary)] px-4 py-1.5 text-xs font-semibold text-white"
-                        onClick={() => {
-                          if (!currentFocusRepertoire) return
-                          setActiveRepertoireId(currentFocusRepertoire.id)
-                          setMode('build')
-                          setView('session')
-                          window.setTimeout(() => {
-                            setModal({
-                              kind: 'trainStart',
-                              fullCount: trainPositions.length,
-                              selectionCount: selectionTrainPositions.length,
-                              hasSelection: currentNodeId != null,
-                            })
-                          }, 0)
-                        }}
-                      >
-                        {t({ en: 'Train Now', fr: 'Train' })}
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-full bg-[#dfe5ec] px-4 py-1.5 text-xs font-semibold text-[var(--text-h)]"
-                        onClick={() => {
-                          if (!currentFocusRepertoire) return
-                          setActiveRepertoireId(currentFocusRepertoire.id)
-                          setMode('build')
-                          setView('session')
-                          window.setTimeout(() => {
-                            setModal({
-                              kind: 'puzzleStart',
-                              hasSelection: currentNodeId != null,
-                            })
-                          }, 0)
-                        }}
-                      >
-                        {t({ en: 'Puzzles', fr: 'Puzzles' })}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                {currentFocusRepertoire &&
-                activeRepertoireId === currentFocusRepertoire.id &&
-                (trainRunSuspended || (mode === 'train' && trainRunActive)) ? (
-                  <div className={`min-w-[14rem] max-w-xs shrink-0 ${TRAIN_IN_PROGRESS_CALLOUT_CLASS}`}>
-                    {trainRunSuspended ? (
-                      <>
-                        <div className="text-xs font-medium opacity-80">{t({ en: 'Training paused', fr: 'Entraînement en pause' })}</div>
-                        <div className="mt-2 text-xs opacity-75">
-                          {t(
-                            {
-                              en: 'Passed: {passed}/{total} · Remaining: {remaining} · Fails: {failed}',
-                              fr: 'Réussies: {passed}/{total} · Restantes: {remaining} · Échecs: {failed}',
-                            },
-                            { passed: trainPassed, total: trainTotal, remaining: trainRemaining, failed: trainFailed },
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          className="counter mt-3"
-                          disabled={busy || replayingSequence}
-                          onClick={() => {
-                            setView('session')
-                            void resumeTrainRun()
-                          }}
-                        >
-                          {t({ en: 'Resume training', fr: "Reprendre l'entraînement" })}
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-xs font-medium opacity-80">
-                          {t({ en: 'Training in progress', fr: 'Entraînement en cours' })}
-                        </div>
-                        <div className="mt-2 text-xs opacity-75">
-                          {t(
-                            {
-                              en: 'Passed: {passed}/{total} · Remaining: {remaining} · Fails: {failed}',
-                              fr: 'Réussies: {passed}/{total} · Restantes: {remaining} · Échecs: {failed}',
-                            },
-                            { passed: trainPassed, total: trainTotal, remaining: trainRemaining, failed: trainFailed },
-                          )}
-                        </div>
-                        <button type="button" className="counter mt-3" onClick={() => setView('session')}>
-                          {t({ en: 'Continue', fr: 'Continuer' })}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ) : null}
-                <div className="ml-auto flex flex-nowrap items-center justify-end gap-2 self-center">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="m-0 text-4xl font-bold tracking-tight text-[var(--text-h)]">
+                  {t({ en: 'Active Repertoires', fr: 'Répertoires actifs' })}
+                </h2>
+                <div className="flex flex-nowrap items-center justify-end gap-2">
                   <button
                     type="button"
                     className="rounded-full bg-[var(--primary)] px-4 py-1.5 text-xs font-semibold whitespace-nowrap text-white"
-                    onClick={() => setCreateRepertoireOpen(true)}
+                    onClick={() => openCreateRepertoire(null)}
                   >
                     {t({ en: 'Create repertoire', fr: 'Créer un répertoire' })}
                   </button>
@@ -2528,11 +2363,6 @@ export function BuildMode() {
                   </button>
                 </div>
               </div>
-              <div className="flex items-center justify-between pl-3">
-                <h2 className="m-0 text-4xl font-bold tracking-tight text-[var(--text-h)]">
-                  {t({ en: 'Active Repertoires', fr: 'Répertoires actifs' })}
-                </h2>
-              </div>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                 {[...whiteRepertoires, ...blackRepertoires].map((rep) => (
                   <div
@@ -2540,17 +2370,11 @@ export function BuildMode() {
                     className="web-dashboard-card rounded-[22px] bg-[var(--social-bg)] text-left"
                     role="button"
                     tabIndex={0}
-                    onClick={() => {
-                      setActiveRepertoireId(rep.id)
-                      setMode('build')
-                      setView('session')
-                    }}
+                    onClick={() => openRepertoire(rep.id)}
                     onKeyDown={(e) => {
                       if (e.key !== 'Enter' && e.key !== ' ') return
                       e.preventDefault()
-                      setActiveRepertoireId(rep.id)
-                      setMode('build')
-                      setView('session')
+                      openRepertoire(rep.id)
                     }}
                   >
                     <div className="mb-4 flex items-start justify-between gap-3">
@@ -2658,7 +2482,7 @@ export function BuildMode() {
           </div>
         )
       ) : (
-        <>
+        <div className={device.isMobile ? 'contents' : 'app-page'}>
           {device.isMobile && mode === 'build' ? (
             <div className="mx-auto flex h-[calc(100svh-6rem)] w-full max-w-none flex-col">
               <section className="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-3 shadow-[var(--shadow)]">
@@ -2666,8 +2490,8 @@ export function BuildMode() {
                   <button
                     type="button"
                     className="counter mb-0 inline-flex h-8 w-8 items-center justify-center !p-0"
-                    aria-label={t({ en: 'Back to home', fr: "Retour à l'accueil" })}
-                    onClick={() => setView('home')}
+                    aria-label={t({ en: 'Back', fr: 'Retour' })}
+                    onClick={() => setView(lastListViewRef.current)}
                   >
                     <ChevronLeft className="h-4 w-4" strokeWidth={2.25} aria-hidden />
                   </button>
@@ -2796,6 +2620,7 @@ export function BuildMode() {
                     </div>
                   </>
                 ) : null}
+                <SyncErrorNotice />
               </section>
 
               <section className="mt-3 flex-1 overflow-y-auto pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))]">
@@ -3507,7 +3332,7 @@ export function BuildMode() {
 
           </div>
           )}
-        </>
+        </div>
       )}
 
       {modal?.kind === 'puzzleStart' ? (
@@ -3808,7 +3633,6 @@ export function BuildMode() {
                       const reps = await refreshRepertoireOverview()
                       if (activeRepertoireId === rep.id) {
                         setActiveRepertoireId(reps[0]?.id ?? null)
-                        setView('home')
                       }
                       if (shareTarget?.id === rep.id) setShareTarget(null)
                       if (renameTarget?.id === rep.id) setRenameTarget(null)
@@ -3964,7 +3788,6 @@ export function BuildMode() {
           showDests={showDests}
           showBoardAnnotations={showBoardAnnotations}
           showAnnotationsToggle={mode !== 'puzzle'}
-          fullWindow={inTrainSession}
           animationSpeed={playbackSettings.animationSpeed}
           replayMoves={playbackSettings.replayMoves}
           soundOn={playbackSettings.soundOn}
@@ -4017,7 +3840,7 @@ export function BuildMode() {
               className="counter w-full py-2 text-left"
               onClick={() => {
                 setHomeAddRepertoireOpen(false)
-                setCreateRepertoireOpen(true)
+                openCreateRepertoire(null)
               }}
             >
               {t({ en: 'Create repertoire', fr: 'Créer un répertoire' })}
@@ -4055,6 +3878,7 @@ export function BuildMode() {
       <CreateRepertoireModal
         open={createRepertoireOpen}
         busy={busy}
+        initialSide={createRepertoireSide}
         onClose={() => setCreateRepertoireOpen(false)}
         onSubmit={async (title, side, description) => {
           const ok = await handleCreate(title, side, description)

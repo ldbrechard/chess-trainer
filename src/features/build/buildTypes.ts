@@ -4,7 +4,9 @@ import type { Move, Repertoire } from '../../db/schema'
 export type Toast = { type: 'info' | 'error'; message: string } | null
 export type Mode = 'build' | 'train' | 'puzzle'
 export type TrainRunKind = 'full' | 'selection' | 'random' | 'fsrs'
-export type View = 'home' | 'session'
+/** « home » : l’écran « Aujourd’hui ». */
+export type ListView = 'home' | 'repertoires'
+export type View = ListView | 'session'
 export type RepertoireCounts = Record<string, number>
 export type RepertoireMastery = Record<string, number>
 export type AnnotationTool = 'none' | 'arrow' | 'circle'

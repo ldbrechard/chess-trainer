@@ -1,14 +1,35 @@
+import type { Table } from 'dexie'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { db } from '../db/schema'
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabaseClient'
 import {
+  mergeRemoteMoves,
   remoteToStoredMove,
   remoteToStoredRep,
+  shouldPullRemoteOverLocal,
   sortMovesForUpsert,
+  syncErrorMessage,
   ts,
   type MoveRow,
   type RepRow,
 } from './syncMappers'
+
+/** `pulledIds`: repertoires that this sync changed on this device, even when it failed afterwards. */
+export type SyncEvent = { state: 'running' } | { state: 'done'; error: string | null; pulledIds: string[] }
+
+const listeners = new Set<(event: SyncEvent) => void>()
+
+/** Reports every sync, including the ones started by an edit. Nothing is reported when signed out or offline. */
+export function subscribeRepertoireSync(listener: (event: SyncEvent) => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+function notify(event: SyncEvent): void {
+  for (const listener of listeners) listener(event)
+}
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -21,38 +42,68 @@ export function scheduleRepertoireSync(): void {
   }, 900)
 }
 
-async function pullRemoteIntoDexie(supabase: SupabaseClient): Promise<void> {
-  const { data: reps, error: e1 } = await supabase.from('repertoires').select('*').order('created_at', { ascending: false })
-  if (e1) throw e1
-  const remoteReps = (reps ?? []) as RepRow[]
-
-  for (const r of remoteReps) {
-    const local = await db.repertoires.get(r.id)
-    const remoteT = ts(r)
-    if (!local) {
-      await db.repertoires.put(remoteToStoredRep(r))
-      await replaceMovesFromRemote(supabase, r.id)
-      continue
-    }
-    if (local.dirty) continue
-    if (remoteT >= local.updatedAt) {
-      await db.repertoires.put(remoteToStoredRep(r, local))
-      await replaceMovesFromRemote(supabase, r.id)
-    }
+/** All the moves of a repertoire: Supabase caps the number of rows per request. */
+async function fetchRemoteMoves(supabase: SupabaseClient, repertoireId: string): Promise<MoveRow[]> {
+  const rows: MoveRow[] = []
+  for (;;) {
+    const { data, error, count } = await supabase
+      .from('moves')
+      .select('*', { count: 'exact' })
+      .eq('repertoire_id', repertoireId)
+      .order('id', { ascending: true })
+      .range(rows.length, rows.length + 999)
+    if (error) throw error
+    rows.push(...((data ?? []) as MoveRow[]))
+    if (!data?.length || rows.length >= (count ?? 0)) return rows
   }
 }
 
-async function replaceMovesFromRemote(supabase: SupabaseClient, repertoireId: string): Promise<void> {
-  const { data: rows, error } = await supabase
-    .from('moves')
-    .select('*')
-    .eq('repertoire_id', repertoireId)
-    .order('created_at', { ascending: true })
-    .order('id', { ascending: true })
+async function pullRemoteIntoDexie(supabase: SupabaseClient, pulledIds: string[]): Promise<void> {
+  const { data, error } = await supabase.from('repertoires').select('*').order('created_at', { ascending: false })
   if (error) throw error
-  const moves = (rows ?? []) as MoveRow[]
-  await db.moves.where('repertoireId').equals(repertoireId).delete()
-  if (moves.length) await db.moves.bulkAdd(moves.map(remoteToStoredMove))
+
+  for (const row of (data ?? []) as RepRow[]) {
+    const before = await db.repertoires.get(row.id)
+    if (!shouldPullRemoteOverLocal(before, ts(row))) continue
+    const remoteMoves = (await fetchRemoteMoves(supabase, row.id)).map(remoteToStoredMove)
+
+    const changed = await db.transaction('rw', db.repertoires, db.moves, db.pendingDeleteSubtrees, async () => {
+      // Read again: the repertoire may have been edited or deleted here while its moves were loading.
+      const local = await db.repertoires.get(row.id)
+      if ((before && !local) || !shouldPullRemoteOverLocal(local, ts(row))) return false
+      const deletedRootIds = new Set<string>()
+      for (const op of await db.pendingDeleteSubtrees.where('repertoireId').equals(row.id).toArray()) {
+        if (op.rootMoveId == null) return false
+        deletedRootIds.add(op.rootMoveId)
+      }
+
+      const localMoves = await db.moves.where('repertoireId').equals(row.id).toArray()
+      const { put, deleteIds } = mergeRemoteMoves(localMoves, remoteMoves, deletedRootIds)
+      const next = remoteToStoredRep(row, local)
+      // Unsent moves will be sent below: other devices only look at repertoires whose date has changed.
+      next.dirty = localMoves.some((m) => m.dirty)
+      await db.repertoires.put(next)
+      await db.moves.bulkDelete(deleteIds)
+      await db.moves.bulkPut(put)
+      return !local || local.title !== next.title || local.side !== next.side || put.length + deleteIds.length > 0
+    })
+    if (changed) pulledIds.push(row.id)
+  }
+}
+
+/** An edit made while the row was being sent stays marked as unsent. */
+async function markSent<T extends { id: string; updatedAt: number; dirty: boolean }>(
+  table: Table<T, string>,
+  sent: T,
+): Promise<void> {
+  await table
+    .where('id')
+    .equals(sent.id)
+    .modify((row) => {
+      if (row.updatedAt !== sent.updatedAt) return
+      row.dirty = false
+      row.updatedAt = Date.now()
+    })
 }
 
 async function pushDirtyToRemote(supabase: SupabaseClient, userId: string): Promise<void> {
@@ -71,7 +122,7 @@ async function pushDirtyToRemote(supabase: SupabaseClient, userId: string): Prom
       { onConflict: 'id' },
     )
     if (error) throw error
-    await db.repertoires.update(r.id, { dirty: false, updatedAt: Date.now() })
+    await markSent(db.repertoires, r)
   }
 
   const dirtyMoves = await db.moves.filter((m) => m.dirty === true).toArray()
@@ -94,48 +145,65 @@ async function pushDirtyToRemote(supabase: SupabaseClient, userId: string): Prom
       { onConflict: 'id' },
     )
     if (error) throw error
-    await db.moves.update(m.id, { dirty: false, updatedAt: Date.now() })
+    await markSent(db.moves, m)
   }
 }
 
-async function flushPendingDeletes(supabase: SupabaseClient): Promise<void> {
-  const ops = await db.pendingDeleteSubtrees.toArray()
-  for (const op of ops) {
+async function flushPendingDeletes(supabase: SupabaseClient, userId: string): Promise<void> {
+  let failure: unknown = null
+  for (const op of await db.pendingDeleteSubtrees.toArray()) {
     if (op.id == null) continue
-    const { error } = await supabase
-      .from('moves')
-      .delete()
-      .eq('id', op.rootMoveId)
-      .eq('repertoire_id', op.repertoireId)
-    if (error) continue
-    await db.pendingDeleteSubtrees.delete(op.id)
+    const { error } =
+      op.rootMoveId == null
+        ? await supabase.from('repertoires').delete().eq('id', op.repertoireId).eq('user_id', userId)
+        : await supabase.from('moves').delete().eq('id', op.rootMoveId).eq('repertoire_id', op.repertoireId)
+    if (error) failure ??= error
+    else await db.pendingDeleteSubtrees.delete(op.id)
   }
+  if (failure) throw failure
 }
 
-export async function runRepertoireSync(): Promise<{ ok: boolean; error?: string }> {
-  if (!isSupabaseConfigured()) return { ok: true }
-  if (!navigator.onLine) return { ok: true }
-
-  let supabase: SupabaseClient
+async function syncOnce(): Promise<void> {
+  if (!isSupabaseConfigured() || !navigator.onLine) return
+  const pulledIds: string[] = []
+  let failure: unknown = null
   try {
-    supabase = getSupabaseClient()
-  } catch {
-    return { ok: true }
-  }
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return { ok: true }
-
-  try {
-    await pullRemoteIntoDexie(supabase)
-    await pushDirtyToRemote(supabase, user.id)
-    await flushPendingDeletes(supabase)
-    return { ok: true }
+    const supabase = getSupabaseClient()
+    // Reads the session kept on this device: an unreachable server must show as a failure, not as "signed out".
+    const { data, error } = await supabase.auth.getSession()
+    if (error) throw error
+    if (!data.session) return
+    const userId = data.session.user.id
+    notify({ state: 'running' })
+    try {
+      await flushPendingDeletes(supabase, userId)
+    } catch (e) {
+      failure = e
+    }
+    await pullRemoteIntoDexie(supabase, pulledIds)
+    await pushDirtyToRemote(supabase, userId)
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    failure ??= e
   }
+  notify({ state: 'done', error: failure == null ? null : syncErrorMessage(failure), pulledIds })
+}
+
+let current: Promise<void> | null = null
+let queued: Promise<void> | null = null
+
+/** One sync at a time. A call made during a sync gets the next one, which will include the latest edits. */
+export function runRepertoireSync(): Promise<void> {
+  if (current) {
+    queued ??= current.then(() => {
+      queued = null
+      return runRepertoireSync()
+    })
+    return queued
+  }
+  current = syncOnce().finally(() => {
+    current = null
+  })
+  return current
 }
 
 export async function tryRemoteDeleteSubtree(repertoireId: string, rootMoveId: string): Promise<boolean> {
@@ -147,22 +215,6 @@ export async function tryRemoteDeleteSubtree(repertoireId: string, rootMoveId: s
     } = await supabase.auth.getUser()
     if (!user) return false
     const { error } = await supabase.from('moves').delete().eq('id', rootMoveId).eq('repertoire_id', repertoireId)
-    return !error
-  } catch {
-    return false
-  }
-}
-
-/** Supprime le répertoire côté serveur (les coups suivent en cascade). */
-export async function tryRemoteDeleteRepertoire(repertoireId: string): Promise<boolean> {
-  if (!isSupabaseConfigured() || !navigator.onLine) return false
-  try {
-    const supabase = getSupabaseClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) return false
-    const { error } = await supabase.from('repertoires').delete().eq('id', repertoireId).eq('user_id', user.id)
     return !error
   } catch {
     return false

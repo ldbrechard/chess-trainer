@@ -10,11 +10,13 @@ export function RepertoirePreviewBoard({
   orientation,
   sizeClassName,
   arrows,
+  lastMove,
 }: {
   fen: string
   orientation: 'white' | 'black'
   sizeClassName: string
   arrows?: DrawShape[]
+  lastMove?: [Key, Key] | null
 }) {
   return (
     <div className={['repertoire-preview pointer-events-none overflow-hidden rounded-md', sizeClassName].join(' ')}>
@@ -28,6 +30,7 @@ export function RepertoirePreviewBoard({
         touchMoveMode
         drawableVisible={arrows != null}
         annotationAutoShapes={arrows}
+        lastMove={lastMove}
       />
     </div>
   )

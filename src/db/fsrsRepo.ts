@@ -90,22 +90,30 @@ function countIntroducedToday(cards: StoredFsrsCard[], todayKey: string): number
   ).length
 }
 
-/**
- * File d’entraînement FSRS : d’abord les cartes dues (échéance ≤ fin de journée), puis des positions neuves selon un
- * plafond qui augmente chaque jour calendaire, moins celles déjà découvertes aujourd’hui.
- */
-export function pickFsrsQueue({
-  trainPositions,
-  cards,
-  firstDayKey,
-  now,
-}: {
+type FsrsQueueInput = {
   trainPositions: Array<string | null>
   cards: StoredFsrsCard[]
   /** Undefined while no position of the repertoire has been reviewed. */
   firstDayKey: string | undefined
   now: Date
-}): Array<string | null> {
+}
+
+/** FNV-1a: spreads close strings (ids, consecutive days) over 32 bits. */
+function hash(text: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
+  return h >>> 0
+}
+
+/**
+ * Positions du jour : `due`, les cartes dues (échéance ≤ fin de journée), puis `fresh`, des positions neuves selon un
+ * plafond qui augmente chaque jour calendaire, moins celles déjà découvertes aujourd’hui.
+ * Les neuves sont mélangées, mais dans le même ordre toute la journée : l’accueil montre la première de la session.
+ */
+export function splitFsrsQueue({ trainPositions, cards, firstDayKey, now }: FsrsQueueInput): {
+  due: Array<string | null>
+  fresh: Array<string | null>
+} {
   const positions = [...new Set(trainPositions)]
   const todayKey = dayKeyFromTimestamp(now.getTime())
   const dayIdx = Math.max(0, dayDiffKeys(firstDayKey ?? todayKey, todayKey))
@@ -124,12 +132,15 @@ export function pickFsrsQueue({
   }
   due.sort((a, b) => a.due - b.due)
 
-  for (let i = unseen.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[unseen[i], unseen[j]] = [unseen[j], unseen[i]]
-  }
+  const rank = new Map(unseen.map((pos) => [pos, hash(`${todayKey}:${encodeParentKey(pos)}`)]))
+  unseen.sort((a, b) => rank.get(a)! - rank.get(b)!)
 
-  return [...due.map((d) => d.pos), ...unseen.slice(0, maxNew)]
+  return { due: due.map((d) => d.pos), fresh: unseen.slice(0, maxNew) }
+}
+
+export function pickFsrsQueue(input: FsrsQueueInput): Array<string | null> {
+  const { due, fresh } = splitFsrsQueue(input)
+  return [...due, ...fresh]
 }
 
 export async function buildFsrsTrainQueue(
@@ -145,6 +156,10 @@ export async function buildFsrsTrainQueue(
 
 export type MasterySummary = { acquired: number; learning: number; unseen: number; percent: number }
 
+export function isAcquired(card: StoredFsrsCard): boolean {
+  return card.scheduled_days >= ACQUIRED_INTERVAL_DAYS
+}
+
 /** Acquired / being learned / never seen. `percent` is the share of acquired positions. */
 export function summarizeMastery(trainPositions: Array<string | null>, cards: StoredFsrsCard[]): MasterySummary {
   const byKey = new Map(cards.map((c) => [c.parentPositionKey, c]))
@@ -152,7 +167,7 @@ export function summarizeMastery(trainPositions: Array<string | null>, cards: St
   for (const pos of trainPositions) {
     const card = byKey.get(encodeParentKey(pos))
     if (!card) out.unseen += 1
-    else if (card.scheduled_days >= ACQUIRED_INTERVAL_DAYS) out.acquired += 1
+    else if (isAcquired(card)) out.acquired += 1
     else out.learning += 1
   }
   if (trainPositions.length > 0) out.percent = Math.round((out.acquired / trainPositions.length) * 100)

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
+import type { StoredMove } from '../db/schema'
 import {
+  mergeRemoteMoves,
   remoteToStoredMove,
   remoteToStoredRep,
   shouldPullRemoteOverLocal,
   sortMovesForUpsert,
+  syncErrorMessage,
   ts,
 } from './syncMappers'
 
@@ -74,6 +77,76 @@ describe('shouldPullRemoteOverLocal', () => {
     expect(shouldPullRemoteOverLocal({ dirty: true, updatedAt: 1 }, 99)).toBe(false)
     expect(shouldPullRemoteOverLocal({ dirty: false, updatedAt: 5 }, 5)).toBe(true)
     expect(shouldPullRemoteOverLocal({ dirty: false, updatedAt: 10 }, 5)).toBe(false)
+  })
+})
+
+describe('mergeRemoteMoves', () => {
+  const move = (id: string, parentId: string | null, extra: Partial<StoredMove> = {}): StoredMove => ({
+    id,
+    repertoireId: 'r1',
+    parentId,
+    fen: `fen-${id}`,
+    notation: id,
+    comment: '',
+    createdAt: '2020-01-01T00:00:00.000Z',
+    updatedAt: 1,
+    dirty: false,
+    ...extra,
+  })
+  const none = new Set<string>()
+  const ids = (moves: StoredMove[]) => moves.map((m) => m.id)
+
+  it('changes nothing when both sides are the same', () => {
+    const moves = [move('e4', null), move('e5', 'e4')]
+    const remote = moves.map((m) => ({ ...m, updatedAt: 99 }))
+    expect(mergeRemoteMoves(moves, remote, none)).toEqual({ put: [], deleteIds: [] })
+  })
+
+  it('takes new, changed and deleted moves from the cloud', () => {
+    const local = [move('e4', null), move('e5', 'e4'), move('c5', 'e4')]
+    const remote = [move('e4', null), move('e5', 'e4', { comment: 'cloud' }), move('Nf3', 'e5')]
+    const { put, deleteIds } = mergeRemoteMoves(local, remote, none)
+    expect(ids(put)).toEqual(['e5', 'Nf3'])
+    expect(put[0]!.comment).toBe('cloud')
+    expect(deleteIds).toEqual(['c5'])
+  })
+
+  it('keeps unsent moves when the cloud copy is empty', () => {
+    const local = [move('e4', null, { dirty: true }), move('e5', 'e4', { dirty: true })]
+    expect(mergeRemoteMoves(local, [], none)).toEqual({ put: [], deleteIds: [] })
+  })
+
+  it('keeps an unsent edit over the cloud version', () => {
+    const local = [move('e4', null, { comment: 'mine', dirty: true })]
+    const remote = [move('e4', null, { comment: 'cloud' })]
+    expect(mergeRemoteMoves(local, remote, none)).toEqual({ put: [], deleteIds: [] })
+  })
+
+  it('sends again the moves leading to an unsent move when the cloud no longer has them', () => {
+    const local = [move('e4', null), move('e5', 'e4'), move('Nf3', 'e5', { dirty: true }), move('d4', null)]
+    const { put, deleteIds } = mergeRemoteMoves(local, [], none)
+    expect(put.map((m) => [m.id, m.dirty])).toEqual([
+      ['e4', true],
+      ['e5', true],
+    ])
+    expect(deleteIds).toEqual(['d4'])
+  })
+
+  it('does not bring back moves deleted here but not in the cloud yet', () => {
+    const remote = [move('e4', null), move('e5', 'e4'), move('Nf3', 'e5'), move('c5', 'e4')]
+    const { put, deleteIds } = mergeRemoteMoves([move('e4', null)], remote, new Set(['e5']))
+    expect(ids(put)).toEqual(['c5'])
+    expect(deleteIds).toEqual([])
+  })
+})
+
+describe('syncErrorMessage', () => {
+  it('reads the message of Supabase errors and of exceptions', () => {
+    expect(syncErrorMessage({ code: 'PGRST204', message: "Could not find the 'is_main_line' column" })).toBe(
+      "Could not find the 'is_main_line' column",
+    )
+    expect(syncErrorMessage(new Error('Failed to fetch'))).toBe('Failed to fetch')
+    expect(syncErrorMessage('oops')).toBe('oops')
   })
 })
 

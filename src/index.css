@@ -263,6 +263,9 @@ code {
   --accent-border: rgba(67, 56, 202, 0.45);
   --social-bg: #ffffff;
   --shadow: rgba(15, 23, 42, 0.1) 0 14px 24px -12px;
+  background: var(--bg);
+  color: var(--text);
+  color-scheme: light;
   font-family: 'Manrope', var(--sans);
 }
 
@@ -271,34 +274,6 @@ code {
   border-radius: var(--web-radius);
   background: var(--social-bg);
   box-shadow: var(--shadow);
-}
-
-.web-nav-btn {
-  border: 0;
-  border-radius: 16px;
-  background: transparent;
-  color: #6a7384;
-  padding: 10px 12px;
-  font-size: 14px;
-  font-weight: 700;
-  text-align: left;
-  transition: all 0.16s ease;
-}
-
-.web-nav-btn:hover:not(:disabled) {
-  background: #e4e9f0;
-  color: #1c2533;
-}
-
-.web-nav-btn.is-active {
-  background: #ffffff;
-  color: var(--primary);
-  box-shadow: 0 2px 6px rgba(23, 28, 31, 0.06);
-}
-
-.web-nav-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .web-dashboard-card {
@@ -839,6 +814,561 @@ code {
 
   .session-report h2 {
     font-size: 24px;
+  }
+}
+
+/* Navigation shared by every page: top bar on desktop, bottom bar on a phone. Light theme only, like .web-shell. */
+.app-header,
+.app-tabs,
+.app-filter {
+  --app-line: #dfdbec;
+  --app-tint: #efecfb;
+  color-scheme: light;
+  letter-spacing: normal;
+}
+
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-height: 72px;
+  box-sizing: border-box;
+  padding: 12px 40px;
+  background: #ffffff;
+  color: var(--text-h);
+  font-size: 15px;
+  text-align: left;
+}
+
+.app-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.app-brand img {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.app-header > nav {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+}
+
+.app-header > nav button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #5b5672;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-header > nav button:hover {
+  background: var(--app-tint);
+}
+
+.app-header > nav button[aria-current] {
+  background: var(--app-tint);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.app-last-sync {
+  color: #5b5672;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.session-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.app-header button:focus-visible,
+.app-tabs button:focus-visible,
+.app-filter button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.app-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1720px;
+  margin: 0 auto;
+  padding: 24px 40px 32px;
+}
+
+.app-tabs {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  display: flex;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--app-line);
+  background: #ffffff;
+}
+
+.app-tabs button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 60px;
+  border: 0;
+  background: transparent;
+  color: #5b5672;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-tabs button[aria-current] {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.app-tabs button:focus-visible {
+  outline-offset: -3px;
+}
+
+.app-filter {
+  display: flex;
+  gap: 8px;
+}
+
+.app-filter button {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid var(--app-line);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--text-h);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-filter button[aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--app-tint);
+  color: var(--primary);
+}
+
+/* « Aujourd'hui »: built on the session styles above. */
+.session-screen h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.today-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px 2px;
+  background: var(--primary);
+  letter-spacing: normal;
+  text-align: left;
+}
+
+.today-bar > .app-brand,
+.today-bar > .session-streak {
+  color: #ffffff;
+}
+
+.today-bar .app-brand {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  text-overflow: ellipsis;
+}
+
+/* The bar goes 2px under the block, in the same colour: no light line at the join on some screens. */
+.today-bar + .session-screen {
+  margin-top: -2px;
+  background: linear-gradient(var(--primary) 8px, #ffffff 8px) no-repeat;
+}
+
+/* The « Non synchronisé » pill takes the place of the streak. */
+.today-bar:has(.profile-bar > button + button) .session-streak {
+  display: none;
+}
+
+/* White on the coloured block: the button, the cloud. The « Non synchronisé » pill keeps its own colours. */
+.today-bar .profile-bar {
+  --text-h: #ffffff;
+  --social-bg: transparent;
+  --border: #8f80e8;
+  --shadow: none;
+}
+
+.today-bar .profile-bar > [role='img'] {
+  color: #ffffff;
+  opacity: 1;
+}
+
+.today-bar .profile-bar > button[aria-haspopup] {
+  width: 44px;
+  height: 44px;
+}
+
+.today-hero > .today-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px 16px;
+  padding: 20px 20px 24px;
+}
+
+.today-hero h1 {
+  overflow-wrap: anywhere;
+}
+
+.today-hero-grid > h1:not(:has(+ .today-hero-board)),
+.today-hero-grid > p,
+.today-hero-actions {
+  grid-column: 1 / -1;
+}
+
+.today-hero-grid p {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.today-hero-board {
+  width: 124px;
+}
+
+.today-hero-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.session-hero .session-btn.is-outline {
+  border: 1px solid #8f80e8;
+  background: transparent;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.session-hero .session-btn.is-outline:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.today-loading {
+  min-height: 220px;
+}
+
+.today-wide-only {
+  display: none;
+}
+
+.today-body {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px 20px calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+.today-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+}
+
+.today-list li {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 12px 14px;
+  padding: 16px 0;
+  border-top: 1px solid var(--session-line);
+}
+
+.today-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.today-row-text strong {
+  color: var(--text-h);
+}
+
+.today-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.today-row-title h3 {
+  color: var(--text-h);
+}
+
+.today-mastery {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 99px;
+}
+
+.today-mastery > div {
+  flex: 0 1 0;
+  background: var(--session-line);
+}
+
+.today-mastery > .is-learning {
+  background: #9a8be6;
+}
+
+.today-mastery > .is-acquired {
+  background: var(--primary);
+}
+
+.today-row-actions {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.today-row-actions .session-btn {
+  flex: 1;
+  padding: 0 12px;
+}
+
+.today-stubborn h2 {
+  padding-bottom: 14px;
+}
+
+.today-stubborn li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 0;
+  border-top: 1px solid var(--session-line);
+  color: var(--text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.today-stubborn strong {
+  color: var(--text-h);
+  font-size: 16px;
+}
+
+/* No repertoire yet. */
+.today-first .session-hero-text {
+  min-width: 0;
+}
+
+.today-sides {
+  display: flex;
+  gap: 14px;
+}
+
+.today-sides > button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.session-hero .today-sides .session-btn {
+  width: 100%;
+  padding: 0 8px;
+  font-size: 17px;
+}
+
+.today-sides > button:hover .session-btn {
+  background: var(--session-tint);
+}
+
+.session-screen .today-sides > button:focus-visible {
+  outline-color: #ffffff;
+}
+
+.session-report.today-start {
+  padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+.today-start p {
+  margin-top: 6px;
+  color: var(--text);
+  font-size: 16px;
+}
+
+@media (min-width: 1024px) {
+  .session-screen h3 {
+    font-size: 20px;
+  }
+
+  .today-hero > .today-hero-grid {
+    grid-template-rows: 1fr auto 1fr;
+    gap: 16px 32px;
+    min-height: 260px;
+    padding: 40px;
+  }
+
+  .today-hero-grid > h1 {
+    align-self: end;
+  }
+
+  .today-hero-grid > :not(.today-hero-board) {
+    grid-column: 1;
+  }
+
+  .today-hero-grid p {
+    max-width: 640px;
+    font-size: 18px;
+  }
+
+  .today-hero-board {
+    grid-row: 1 / -1;
+    grid-column: 2;
+    width: 320px;
+  }
+
+  .today-hero-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-self: start;
+    padding-top: 8px;
+  }
+
+  .session-hero .today-hero-actions .session-btn {
+    padding: 0 32px;
+  }
+
+  .session-hero .today-hero-actions .session-btn.is-outline {
+    padding: 0 20px;
+  }
+
+  .today-loading {
+    min-height: 400px;
+  }
+
+  .today-wide-only {
+    display: inline;
+  }
+
+  .today-body {
+    flex-direction: row;
+    gap: 56px;
+    padding: 32px 40px 40px;
+  }
+
+  .today-body > section:first-child:not(.today-stubborn) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .today-list-head {
+    min-height: 48px;
+  }
+
+  .today-list-head h2 {
+    font-size: 24px;
+  }
+
+  .today-list li {
+    grid-template-columns: 88px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 20px;
+    padding: 20px 0;
+  }
+
+  .today-row-text {
+    gap: 10px;
+  }
+
+  .today-mastery {
+    height: 10px;
+  }
+
+  .today-row-actions {
+    grid-column: 3;
+  }
+
+  .today-row-actions .session-btn {
+    flex: none;
+    padding: 0 20px;
+  }
+
+  .today-stubborn {
+    width: 300px;
+    flex-shrink: 0;
+  }
+
+  .today-stubborn h2 {
+    padding: 10px 0 27px;
+  }
+
+  .today-first {
+    gap: 64px;
+  }
+
+  .today-first .session-hero-text {
+    flex: 1;
+  }
+
+  .today-sides {
+    flex: 0 0 520px;
+    gap: 24px;
+  }
+
+  .today-start section {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .session-report.today-start {
+    padding-bottom: 40px;
   }
 }
 

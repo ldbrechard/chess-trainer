@@ -75,7 +75,8 @@ export type StoredMove = Move & {
 export type PendingDeleteSubtreeOp = {
   id?: number
   repertoireId: RepertoireId
-  rootMoveId: MoveId
+  /** `null` : tout le répertoire a été supprimé. */
+  rootMoveId: MoveId | null
   createdAt: number
 }
 

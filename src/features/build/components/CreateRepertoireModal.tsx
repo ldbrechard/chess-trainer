@@ -7,17 +7,19 @@ import { ModalFrame } from './ModalFrame'
 
 function CreateRepertoireModalInner({
   busy,
+  initialSide,
   onClose,
   onSubmit,
 }: {
   busy: boolean
+  initialSide: Side | null
   onClose: () => void
   onSubmit: (title: string, side: Side, description?: string) => Promise<boolean>
 }) {
   const { t } = useI18n()
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
-  const [side, setSide] = useState<Side | null>(null)
+  const [side, setSide] = useState<Side | null>(initialSide)
   const [sideError, setSideError] = useState<string | null>(null)
 
   const colorChoiceButtonClass = (selected: boolean) =>
@@ -155,15 +157,15 @@ function CreateRepertoireModalInner({
 
 export function CreateRepertoireModal({
   open,
-  busy,
-  onClose,
-  onSubmit,
+  ...inner
 }: {
   open: boolean
   busy: boolean
+  /** Colour already chosen when the dialog opens. */
+  initialSide: Side | null
   onClose: () => void
   onSubmit: (title: string, side: Side, description?: string) => Promise<boolean>
 }) {
   if (!open) return null
-  return <CreateRepertoireModalInner busy={busy} onClose={onClose} onSubmit={onSubmit} />
+  return <CreateRepertoireModalInner {...inner} />
 }

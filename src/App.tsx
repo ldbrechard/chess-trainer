@@ -1,13 +1,20 @@
 import './App.css'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { AuthScreen } from './components/AuthScreen'
+import { NewPasswordScreen } from './components/NewPasswordScreen'
 import { SharedRepertoirePage } from './components/SharedRepertoirePage'
 import { BuildMode } from './features/build/BuildMode'
 import { useI18n } from './i18n'
+import { readAuthLink } from './lib/authLink'
 import { getSupabaseClient, isSupabaseConfigured } from './lib/supabaseClient'
 import { AppSyncProvider } from './sync/AppSyncProvider'
-import { runRepertoireSync } from './sync/repertoireSync'
+import { runRepertoireSync, subscribeRepertoireSync } from './sync/repertoireSync'
+
+/** Not drawn again each time a sync starts or ends. */
+const BuildModePage = memo(BuildMode)
+
+type AuthView = 'signin' | 'linkFailed' | 'newPassword'
 
 function AppShell() {
   const { t } = useI18n()
@@ -17,7 +24,9 @@ function AppShell() {
   const [syncRunning, setSyncRunning] = useState(false)
   const [lastSyncError, setLastSyncError] = useState<string | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
-  const [authModalOpen, setAuthModalOpen] = useState(false)
+  const [authLink] = useState(() => readAuthLink(window.location.hash))
+  const [authView, setAuthView] = useState<AuthView | null>(authLink === 'failed' ? 'linkFailed' : null)
+  const authModalOpen = authView != null
   const [pathname, setPathname] = useState(() => window.location.pathname)
   const sharedMatch = pathname.match(/^\/share\/r\/([0-9a-fA-F-]{36})$/)
 
@@ -38,28 +47,48 @@ function AppShell() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
+  /** A failed link stays in the address: without this, the message would come back on every reload. */
+  const clearAuthLink = useCallback(() => {
+    history.replaceState(history.state, '', window.location.pathname + window.location.search)
+  }, [])
+
+  useEffect(() => {
+    if (authLink === 'failed') clearAuthLink()
+  }, [authLink, clearAuthLink])
+
   useEffect(() => {
     if (!configured) return
     const supabase = getSupabaseClient()
     void supabase.auth.getSession().then(({ data }) => setSession(data.session ?? null))
+    if (authLink === 'recovery') {
+      void supabase.auth.initialize().then(({ error }) => {
+        if (!error) return
+        setAuthView('linkFailed')
+        clearAuthLink()
+      })
+    }
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, next) => setSession(next))
+    } = supabase.auth.onAuthStateChange((event, next) => {
+      setSession(next)
+      // Every open tab gets this event: only the one opened by the link asks for the new password.
+      if (event === 'PASSWORD_RECOVERY') setAuthView(authLink === 'recovery' ? 'newPassword' : null)
+    })
     return () => subscription.unsubscribe()
-  }, [configured])
+  }, [configured, authLink, clearAuthLink])
 
-  const syncNow = useCallback(async () => {
-    if (!configured) return
-    setSyncRunning(true)
-    setLastSyncError(null)
-    try {
-      const r = await runRepertoireSync()
-      if (!r.ok) setLastSyncError(r.error ?? t({ en: 'Sync error', fr: 'Erreur de synchronisation' }))
-      else setLastSyncedAt(Date.now())
-    } finally {
-      setSyncRunning(false)
-    }
-  }, [configured])
+  useEffect(
+    () =>
+      subscribeRepertoireSync((event) => {
+        setSyncRunning(event.state === 'running')
+        if (event.state !== 'done') return
+        setLastSyncError(event.error)
+        if (event.error == null) setLastSyncedAt(Date.now())
+      }),
+    [],
+  )
+
+  const syncNow = useCallback(() => runRepertoireSync(), [])
 
   useEffect(() => {
     if (!configured || !online) return
@@ -80,8 +109,8 @@ function AppShell() {
       syncRunning,
       lastSyncError,
       lastSyncedAt,
-      openAuthModal: () => setAuthModalOpen(true),
-      closeAuthModal: () => setAuthModalOpen(false),
+      openAuthModal: () => setAuthView('signin'),
+      closeAuthModal: () => setAuthView(null),
       authModalOpen,
       syncNow,
       signOutCloud,
@@ -97,12 +126,21 @@ function AppShell() {
             <button
               type="button"
               className="counter absolute right-2 top-2 text-sm"
-              onClick={() => setAuthModalOpen(false)}
+              onClick={() => setAuthView(null)}
               aria-label={t({ en: 'Close', fr: 'Fermer' })}
             >
               ✕
             </button>
-            <AuthScreen embedded onAuthenticated={() => setAuthModalOpen(false)} />
+            {authView === 'newPassword' ? (
+              <NewPasswordScreen email={session?.user.email ?? ''} onDone={() => setAuthView(null)} />
+            ) : (
+              <AuthScreen
+                key={authView}
+                embedded
+                linkFailed={authView === 'linkFailed'}
+                onAuthenticated={() => setAuthView(null)}
+              />
+            )}
           </div>
         </div>
       ) : null}
@@ -115,7 +153,7 @@ function AppShell() {
           }}
         />
       ) : (
-        <BuildMode />
+        <BuildModePage />
       )}
     </AppSyncProvider>
   )

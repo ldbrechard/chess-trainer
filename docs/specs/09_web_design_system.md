@@ -1,7 +1,7 @@
 # Web Design System (Desktop)
 
 This document defines the web-only design system and layout rules for Opening Grinder.
-Mobile UX is intentionally left unchanged.
+The Today screen, the main navigation and the training session are shared with the phone; the rest of the mobile UX is left unchanged.
 
 ## Implemented theme (web shell)
 
@@ -16,26 +16,35 @@ Single light study theme (**Soft Pro / Lumina Gambit**), scoped via the `.web-sh
 ## Shared Web Layout
 
 Desktop keeps a shared information architecture based on the approved mockups:
-1. Global top bar (full width):
-   - left: logo + app title
-   - right: unified sync + profile container
-2. Left side menu (persistent):
-   - Home
-   - Build
-   - Statistics
-   - Settings
-   - no creation CTA in the sidebar (creation actions stay in Home content)
-3. Main content area:
-   - Home dashboard
-   - Build workspace
+1. Global top bar (`AppHeader`, full width, sticky):
+   - left: logo + app title, then the main navigation: Today, Repertoires
+   - right: last sync, training streak, unified sync + profile container
+2. Main content area (`.app-page`, except Today which goes to the edges):
+   - Today
+   - Repertoires
+   - Build workspace (belongs to Repertoires in the navigation)
 
-## Home Layout (Mockup-Aligned)
+There is no side menu. Statistics open from the profile menu, board settings from Build and from a session.
+On a phone the same navigation is a bottom bar (`AppTabBar`); Build keeps its own tabs and a back button.
 
-- Current focus card:
-  - uses the last opened repertoire
-  - compact width (content-sized, not full-row stretched)
-  - exposes quick actions: Train / Puzzles
-  - displays mastery + positions with reduced typography
+## Today Layout (Mockup-Aligned)
+
+`TodayScreen` is the first page. Its content comes from `buildTodayPlan` (`todayPlan.ts`), computed with the repertoire overview.
+
+- Coloured block, one main action:
+  - something to review: total (reviews + new positions), first position of the session, "Commencer la revision"
+  - session paused: "Reprendre la session"
+  - everything done: day of the next review
+  - repertoires without positions, or no repertoire: how to start (create with White or Black, sign in, import)
+- One session per repertoire. Order: most reviews first, then the most recently trained.
+- The number shown is the length of the session: both use `splitFsrsQueue`. New positions keep the same order all day, so the board shown is the first question.
+- List of the repertoires to review: acquired / in progress / to discover, "Reviser", "Ouvrir".
+- Stubborn positions: missed on the first attempt in at least 2 sessions over 30 days, and not acquired. 3 at most.
+- Recomputed after a session, an edit or a sync, and when the app comes back on screen on another day.
+- Styles: `.app-*` (navigation) and `.today-*`, on top of the `.session-*` classes.
+
+## Repertoires Layout
+
 - Repertoire cards:
   - title + optional short description (small italic)
   - mastery percentage
@@ -43,7 +52,7 @@ Desktop keeps a shared information architecture based on the approved mockups:
   - max depth
   - last train date
   - FSRS due count (moves pending proxy)
-- Footer actions in dashboard zone:
+- Actions next to the title:
   - create repertoire
   - import repertoire
   - explore repertoires
@@ -64,7 +73,7 @@ Desktop keeps a shared information architecture based on the approved mockups:
 
 ## Training Session Layout
 
-- Question, correction and summary screens take the whole window on desktop and phone: no top bar, no side menu.
+- Question, correction and summary screens take the whole window on desktop and phone: no top bar, no navigation.
 - Styles: `.session-*` classes in `src/index.css`, light theme only, like `.web-shell`.
 - Colors: `--session-line` (borders), `--session-tint` (notes, move chips), `--session-wrong` (played move). The right move uses `--primary`. The board arrows use the same colors (`SESSION_BRUSHES` in `Board.tsx`).
 
@@ -72,9 +81,9 @@ Desktop keeps a shared information architecture based on the approved mockups:
 
 - Web tokens live on `.web-shell` (no alternate web theme in settings).
 - Implemented mockup-aligned global shell:
-  - top bar + persistent left side menu
-  - Home and Build pages rendered inside the same shell
-- Implemented mockup-aligned Home and Build functional deltas listed above.
+  - top bar with the main navigation
+  - Today, Repertoires and Build pages rendered inside the same shell
+- Implemented mockup-aligned Today, Repertoires and Build functional deltas listed above.
 
 ## Guardrails
 
