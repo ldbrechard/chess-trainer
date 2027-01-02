@@ -6,7 +6,8 @@ import { NewPasswordScreen } from './components/NewPasswordScreen'
 import { SharedRepertoirePage } from './components/SharedRepertoirePage'
 import { BuildMode } from './features/build/BuildMode'
 import { useI18n } from './i18n'
-import { readAuthLink } from './lib/authLink'
+import { readAuthLink, withoutAuthError } from './lib/authLink'
+import { clearGooglePending, fetchGoogleOn, isGooglePending } from './lib/googleSignIn'
 import { getSupabaseClient, isSupabaseConfigured } from './lib/supabaseClient'
 import { AppSyncProvider } from './sync/AppSyncProvider'
 import { runRepertoireSync, subscribeRepertoireSync } from './sync/repertoireSync'
@@ -14,7 +15,7 @@ import { runRepertoireSync, subscribeRepertoireSync } from './sync/repertoireSyn
 /** Not drawn again each time a sync starts or ends. */
 const BuildModePage = memo(BuildMode)
 
-type AuthView = 'signin' | 'linkFailed' | 'newPassword'
+type AuthView = 'signin' | 'linkFailed' | 'googleFailed' | 'newPassword'
 
 function AppShell() {
   const { t } = useI18n()
@@ -24,8 +25,10 @@ function AppShell() {
   const [syncRunning, setSyncRunning] = useState(false)
   const [lastSyncError, setLastSyncError] = useState<string | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
-  const [authLink] = useState(() => readAuthLink(window.location.hash))
-  const [authView, setAuthView] = useState<AuthView | null>(authLink === 'failed' ? 'linkFailed' : null)
+  const [authLink] = useState(() => readAuthLink(window.location.hash, isGooglePending()))
+  const [authView, setAuthView] = useState<AuthView | null>(() =>
+    authLink == null || authLink.kind === 'recovery' ? null : authLink.kind,
+  )
   const authModalOpen = authView != null
   const [pathname, setPathname] = useState(() => window.location.pathname)
   const sharedMatch = pathname.match(/^\/share\/r\/([0-9a-fA-F-]{36})$/)
@@ -49,18 +52,19 @@ function AppShell() {
 
   /** A failed link stays in the address: without this, the message would come back on every reload. */
   const clearAuthLink = useCallback(() => {
-    history.replaceState(history.state, '', window.location.pathname + window.location.search)
+    history.replaceState(history.state, '', withoutAuthError(window.location.href))
   }, [])
 
   useEffect(() => {
-    if (authLink === 'failed') clearAuthLink()
+    clearGooglePending()
+    if (authLink != null && authLink.kind !== 'recovery') clearAuthLink()
   }, [authLink, clearAuthLink])
 
   useEffect(() => {
     if (!configured) return
     const supabase = getSupabaseClient()
     void supabase.auth.getSession().then(({ data }) => setSession(data.session ?? null))
-    if (authLink === 'recovery') {
+    if (authLink?.kind === 'recovery') {
       void supabase.auth.initialize().then(({ error }) => {
         if (!error) return
         setAuthView('linkFailed')
@@ -72,7 +76,7 @@ function AppShell() {
     } = supabase.auth.onAuthStateChange((event, next) => {
       setSession(next)
       // Every open tab gets this event: only the one opened by the link asks for the new password.
-      if (event === 'PASSWORD_RECOVERY') setAuthView(authLink === 'recovery' ? 'newPassword' : null)
+      if (event === 'PASSWORD_RECOVERY') setAuthView(authLink?.kind === 'recovery' ? 'newPassword' : null)
     })
     return () => subscription.unsubscribe()
   }, [configured, authLink, clearAuthLink])
@@ -96,6 +100,14 @@ function AppShell() {
     void syncNow()
   }, [configured, online, session, syncNow])
 
+  /** Asked before the sign-in screen opens, so that the Google button does not appear late and move the form. */
+  const signedOut = configured && session === null
+  useEffect(() => {
+    if (signedOut && online) fetchGoogleOn().catch(() => {})
+  }, [signedOut, online])
+
+  const closeAuth = useCallback(() => setAuthView(null), [])
+
   const signOutCloud = useCallback(async () => {
     if (!configured) return
     await getSupabaseClient().auth.signOut()
@@ -110,35 +122,40 @@ function AppShell() {
       lastSyncError,
       lastSyncedAt,
       openAuthModal: () => setAuthView('signin'),
-      closeAuthModal: () => setAuthView(null),
+      closeAuthModal: closeAuth,
       authModalOpen,
       syncNow,
       signOutCloud,
     }),
-    [configured, session, online, syncRunning, lastSyncError, lastSyncedAt, authModalOpen, syncNow, signOutCloud],
+    [configured, session, online, syncRunning, lastSyncError, lastSyncedAt, closeAuth, authModalOpen, syncNow, signOutCloud],
   )
 
   return (
     <AppSyncProvider value={ctx}>
       {configured && authModalOpen ? (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12">
-          <div className="relative w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4 shadow-lg">
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:pt-12">
+          <div
+            className="web-shell auth-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t({ en: 'Cloud account', fr: 'Compte cloud' })}
+          >
             <button
               type="button"
-              className="counter absolute right-2 top-2 text-sm"
-              onClick={() => setAuthView(null)}
+              className="absolute right-2 top-2 size-11 rounded-lg text-base hover:bg-[var(--accent-bg)]"
+              onClick={closeAuth}
               aria-label={t({ en: 'Close', fr: 'Fermer' })}
             >
               ✕
             </button>
             {authView === 'newPassword' ? (
-              <NewPasswordScreen email={session?.user.email ?? ''} onDone={() => setAuthView(null)} />
+              <NewPasswordScreen email={session?.user.email ?? ''} onDone={closeAuth} />
             ) : (
               <AuthScreen
                 key={authView}
-                embedded
                 linkFailed={authView === 'linkFailed'}
-                onAuthenticated={() => setAuthView(null)}
+                googleFailure={authView === 'googleFailed' && authLink?.kind === 'googleFailed' ? authLink : undefined}
+                onAuthenticated={closeAuth}
               />
             )}
           </div>

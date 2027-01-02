@@ -33,11 +33,29 @@ C'est la table cruciale pour l'arbre d'ouvertures.
 4. Chaque synchronisation est annoncée (`subscribeRepertoireSync`) : l'accueil et le répertoire ouvert se mettent à jour, sauf pendant une session d'entraînement (à la fin ou à la pause).
 5. Un échec s'affiche (« Non synchronisé », détail dans le profil) jusqu'à la prochaine réussite. Hors ligne ou déconnecté, rien n'est signalé.
 
+## Compte cloud : se connecter ou créer un compte
+1. Hors connexion au compte, un bouton « Connexion » est visible en haut de chaque page. L'app reste utilisable sans compte.
+2. Un seul écran (`AuthScreen`), sans choix entre connexion et inscription : Google, ou email et mot de passe avec un bouton « Continuer ».
+3. Par email, `continueWithEmail` (`src/lib/emailSignIn.ts`) tente la connexion, puis crée le compte si l'adresse n'en a pas. Un mauvais mot de passe sur un compte existant est signalé, sans rien créer.
+4. Supabase demande de confirmer l'adresse (« Confirm email ») : le lien reçu crée le compte, connecte et ferme l'écran resté ouvert dans l'autre onglet. À garder activé : sans confirmation, quelqu'un pourrait créer un compte avec l'adresse d'un autre, qui y serait rattaché en se connectant avec Google.
+5. Pour l'ouvrir à tous, il manque encore (décembre 2026) :
+   - Google : publier l'app dans Google Cloud (Audience > Publish app), une fois `public/confidentialite.html` en ligne et son adresse donnée dans Branding. Jusque-là, seuls les comptes de test ajoutés à la main sont acceptés.
+   - Email : un serveur d'envoi (SMTP) dans Supabase. Jusque-là, seuls les membres de l'équipe du projet reçoivent le lien.
+
+## Confidentialité
+`public/confidentialite.html` (français et anglais) décrit les données enregistrées et les services contactés. À mettre à jour, avec sa date, dès que l'un des deux change.
+
 ## Compte cloud : mot de passe oublié
 1. Écran de connexion > « Mot de passe oublié ? » : Supabase envoie un lien par email (`resetPasswordForEmail`).
 2. Le lien ouvre l'application, connecte l'utilisateur et affiche `NewPasswordScreen` (événement `PASSWORD_RECOVERY`). Un lien expiré ou déjà utilisé ramène à la demande de lien (`src/lib/authLink.ts`).
-3. L'adresse de l'application doit être acceptée par Supabase (Authentication > URL Configuration). `localhost` l'est déjà ; une version en ligne doit y être ajoutée, sinon le lien n'y revient pas.
+3. L'adresse de l'application doit être acceptée par Supabase (Authentication > URL Configuration). Site URL : la version en ligne. Redirect URLs : la version en ligne et `http://localhost:5173/**`. Depuis une autre adresse, le lien ramène à la version en ligne.
 4. Sans serveur d'envoi (SMTP) à soi, Supabase n'écrit qu'aux membres de l'équipe du projet et limite fortement le nombre d'emails par heure.
+
+## Compte cloud : Google
+1. Le bouton n'apparaît que si Google est activé dans Supabase (`/auth/v1/settings`, lu par `src/lib/googleSignIn.ts`). L'activer suffit : pas de nouvelle version à mettre en ligne.
+2. `signInWithOAuth` ouvre la page de Google, puis revient à la page d'où l'on est parti. Au retour, une annulation ou un échec rouvre l'écran de connexion avec un message (`readAuthLink`).
+3. Même adresse email vérifiée = même compte Supabase, donc mêmes répertoires.
+4. À créer une fois : un client OAuth de type « Web application » dans Google Cloud (gratuit), avec l'URI de redirection `https://<projet>.supabase.co/auth/v1/callback`. Coller son identifiant et son secret dans Supabase (Authentication > Sign In / Providers > Google).
 
 ## Exigences de code
 - Utiliser les types TypeScript pour chaque table.

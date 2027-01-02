@@ -59,9 +59,9 @@ export function NewPasswordScreen({ email, onDone }: Props) {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-6 px-4 py-16 text-left text-[var(--text-h)]">
+    <div className="flex flex-col gap-5">
       <div>
-        <h1 className="text-2xl font-semibold">
+        <h1>
           {saved
             ? t({ en: 'Password saved', fr: 'Mot de passe enregistré' })
             : t({ en: 'New password', fr: 'Nouveau mot de passe' })}
@@ -77,12 +77,12 @@ export function NewPasswordScreen({ email, onDone }: Props) {
       </div>
 
       {saved ? (
-        <button type="button" className="counter w-full" onClick={onDone}>
+        <button type="button" className="session-btn is-primary w-full" onClick={onDone}>
           {t({ en: 'Continue', fr: 'Continuer' })}
         </button>
       ) : (
         <form
-          className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--social-bg)] p-4 shadow-[var(--shadow)]"
+          className="flex flex-col gap-3"
           onSubmit={submit}
         >
           {/* Lets password managers save the new password under the right account. */}
@@ -94,7 +94,6 @@ export function NewPasswordScreen({ email, onDone }: Props) {
             id="new-password"
             type="password"
             autoComplete="new-password"
-            className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             disabled={busy}
@@ -106,7 +105,6 @@ export function NewPasswordScreen({ email, onDone }: Props) {
             id="new-password-confirmation"
             type="password"
             autoComplete="new-password"
-            className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
             value={confirmation}
             onChange={(e) => setConfirmation(e.target.value)}
             disabled={busy}
@@ -116,7 +114,7 @@ export function NewPasswordScreen({ email, onDone }: Props) {
               {message}
             </p>
           ) : null}
-          <button type="submit" className="counter w-full" disabled={busy}>
+          <button type="submit" className="session-btn is-primary w-full" disabled={busy}>
             {t({ en: 'Save', fr: 'Enregistrer' })}
           </button>
         </form>

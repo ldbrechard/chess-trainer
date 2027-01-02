@@ -154,6 +154,105 @@ code,
   pointer-events: none;
 }
 
+/* Sign-in and new password, on top of any page. */
+.web-shell.auth-card {
+  --session-line: #dfdbec;
+  --session-tint: #efecfb;
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 440px;
+  padding: 24px;
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--text-h);
+  font-size: 16px;
+  line-height: 1.5;
+  letter-spacing: normal;
+  text-align: left;
+}
+
+.auth-card h1 {
+  margin: 0;
+  padding-right: 40px;
+  font-family: inherit;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.auth-card h1 + p {
+  margin-top: 8px;
+}
+
+.auth-card input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #8a86a3;
+  border-radius: 10px;
+  background: #ffffff;
+  color: inherit;
+  font-size: 16px;
+}
+
+.auth-alert {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--session-tint);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.auth-google {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.auth-or::before,
+.auth-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--session-line);
+}
+
+/* Colours asked for by Google. */
+.auth-google button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #747775;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #1f1f1f;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-google button:hover:not(:disabled) {
+  background: #f2f2f2;
+}
+
+.auth-google button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .toggle-switch {
   position: relative;
   display: inline-flex;
@@ -928,9 +1027,32 @@ code {
   background: linear-gradient(var(--primary) 8px, #ffffff 8px) no-repeat;
 }
 
-/* The « Non synchronisé » pill takes the place of the streak. */
+/* The « Connexion » button and the « Non synchronisé » pill take the place of the streak. */
 .today-bar:has(.profile-bar > button + button) .session-streak {
   display: none;
+}
+
+.sign-in-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--primary);
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Beside the title of a page, on a phone. */
+.page-head .sign-in-btn {
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.sign-in-btn:hover {
+  background: #efecfb;
 }
 
 /* White on the coloured block: the button, the cloud. The « Non synchronisé » pill keeps its own colours. */

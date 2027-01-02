@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { Upload } from 'lucide-react'
 import { Chess } from 'chess.js'
 
+import { PrivacyLink } from '../../../components/PrivacyLink'
 import { UserProfileChrome } from '../../../components/UserProfileChrome'
 import type { Side } from '../../../db/schema'
 import { useI18n } from '../../../i18n'
@@ -404,6 +405,7 @@ function FirstVisit({ onCreate, onImport }: { onCreate: (side: Side) => void; on
             {t({ en: 'Import a repertoire', fr: 'Importer un répertoire' })}
           </button>
         </section>
+        <PrivacyLink />
       </div>
     </>
   )

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { listRepertoires } from '../db/repertoireRepo'
 import { SUPPORTED_LANGUAGES, type AppLanguage, useI18n } from '../i18n'
 import { useAppSync } from '../sync/useAppSync'
+import { PrivacyLink } from './PrivacyLink'
 import { StatisticsPanel } from './StatisticsPanel'
 import { SyncCloudIndicator } from './SyncCloudIndicator'
 
@@ -77,6 +78,7 @@ export function UserProfileChrome({ placement = 'fixed' }: UserProfileChromeProp
   }, [open])
 
   const user = s.session?.user
+  const signedOut = s.supabaseConfigured && s.session === null
   const displayName =
     (user?.user_metadata?.full_name as string | undefined)?.trim() ||
     user?.email?.trim() ||
@@ -90,7 +92,13 @@ export function UserProfileChrome({ placement = 'fixed' }: UserProfileChromeProp
   return (
     <>
       <div className={barClass}>
-        <SyncCloudIndicator onShowDetails={() => setOpen(true)} />
+        {signedOut && s.online ? (
+          <button type="button" className="sign-in-btn" onClick={s.openAuthModal}>
+            {t({ en: 'Sign in', fr: 'Connexion' })}
+          </button>
+        ) : (
+          <SyncCloudIndicator onShowDetails={() => setOpen(true)} />
+        )}
         <button
           type="button"
           className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--social-bg)] text-[var(--text-h)] shadow-[var(--shadow)] hover:bg-[var(--accent-bg)]"
@@ -191,7 +199,7 @@ export function UserProfileChrome({ placement = 'fixed' }: UserProfileChromeProp
                   >
                     {t({ en: 'Log out', fr: 'Se déconnecter' })}
                   </button>
-                ) : s.supabaseConfigured && s.session === null ? (
+                ) : signedOut ? (
                   <button
                     type="button"
                     className="counter w-full"
@@ -200,9 +208,10 @@ export function UserProfileChrome({ placement = 'fixed' }: UserProfileChromeProp
                       s.openAuthModal()
                     }}
                   >
-                    {t({ en: 'Cloud sign in', fr: 'Connexion cloud' })}
+                    {t({ en: 'Sign in or sign up', fr: 'Connexion ou inscription' })}
                   </button>
                 ) : null}
+                <PrivacyLink />
               </div>
             </div>
           </aside>
